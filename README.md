@@ -10,6 +10,7 @@ There is nothing to install or build. Open `index.html` in a browser to run it.
 | Station name, prices, riders, daily target, promo price, website link | `config.js` |
 | Two-color looks and the color circles | `config.js`, under `looks` and `circles` |
 | Demo passwords | `config.js`, under `passwords` |
+| Demo or real copy | `config.js`, `demo` (false hides the demo note, promo and sample data) |
 | Splash and hero picture | `config.js`, `photo`, with the file in `img/` |
 | Fonts | the Google Fonts link in `index.html` and the first lines of `styles.css` |
 | Sample customers and orders | `data.js` |

@@ -5,6 +5,7 @@
    ------------------------------------------------------------------ */
 const CONFIG = {
   product: 'Water Refilling OS',
+  demo: true,               // false hides the demo note, demo passwords and promo, and starts with no sample data
   madeBy: 'RM Digital',
   website: 'https://rmdigitalsph.com',
   offer: { now: 1299, was: 1999 },      // promo shown at the bottom. Use null to hide it.
@@ -23,7 +24,7 @@ const CONFIG = {
     look: 'Blue', c1: '#0a4fd6', c2: '#ffffff'
   },
 
-  photo: 'img/group.webp',   // splash screen and hero picture
+  photo: 'img/station.webp', // opening screen background and homepage picture
 
   // Two colors each
   looks: { Blue: ['#0a4fd6', '#ffffff'], Turquoise: ['#07808a', '#ffffff'], Black: ['#111111', '#ffffff'] },

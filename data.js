@@ -87,5 +87,6 @@ function seed() {
     { id: 't4', kind: 'TDS reading', at: t0 - 1 * DAY, note: '8 ppm' },
     { id: 't5', kind: 'TDS reading', at: t0 - 2 * DAY, note: '9 ppm' }
   ];
+  if (!CONFIG.demo) s.customers = [], s.orders = [], s.payments = [], s.tests = [];
   return s;
 }

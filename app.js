@@ -73,7 +73,7 @@ const head = (t, sub, btn = '') => `<header class="head"><div><h1>${t}</h1><p>${
 const page = (h, body) => `<div class="wrap page">${h}${body}</div>`;
 const part = (t, n, body, cls = '') => `<section class="part ${cls}"><h2>${t}${n === '' ? '' : ` <span>${n}</span>`}</h2>${body}</section>`;
 
-const hero = () => { const p = photo || { src: CONFIG.photo, cut: true }; return `<div class="photo ${p.cut ? 'cutout' : ''}"><img src="${esc(p.src)}" alt="Water containers"></div>`; };
+const hero = () => { const p = photo || { src: CONFIG.photo, cut: false }; return `<div class="photo ${p.cut ? 'cutout' : ''}"><img src="${esc(p.src)}" alt="Water refilling station"></div>`; };
 const long = () => new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', weekday: 'long', month: 'long', day: 'numeric' }).format(Date.now());
 /* One drawing for each container, with the pieces filled today. */
 const filledToday = () => { const day = dayKey(Date.now()), l = KINDS().filter(k => k !== 'gallon'), T = S.settings.target, n = ['slim', 'round'].reduce((x, k) => x + filled(k, day), 0);
@@ -222,21 +222,21 @@ function paint() {
 const promo = () => CONFIG.offer ? `<span class="promo"><b>${peso(CONFIG.offer.now)}</b> <s>${peso(CONFIG.offer.was)}</s></span>` : '';
 function render() {
   paint(); document.body.className = S.role ? 'is-' + S.role.toLowerCase() : 'is-out';
-  if (!S.role) return $('#app').innerHTML = `<main class="login">${hero()}<div class="door"><div><h1>${esc(S.settings.name)}</h1><p>Refills, containers, deliveries and utang in one place.</p>
-    <form id="login"><span class="label">I am the</span><div class="roles" role="group">${['Owner', 'Staff', 'Rider'].map(r => `<button type="button" data-act="as" data-v="${r}" aria-pressed="${ui.as === r}">${r}</button>`).join('')}</div>
-    ${ui.as ? `<label for="pw">${ui.as} password</label><input id="pw" type="password" autocomplete="current-password" maxlength="40">${S.pass[ui.as] ? '' : `<p class="hint">Demo password: <button type="button" class="link" data-act="fillpw">${esc(CONFIG.passwords[ui.as])}</button></p>`}<button class="btn full">Open</button>` : ''}<p id="err" role="alert"></p></form>
-    <p class="fine">Demo with sample data, saved in this browser only. <button class="link" data-act="forgot">Forgot password?</button></p></div></div></main>`;
+  if (!S.role) return $('#app').innerHTML = `<main class="login">${hero()}<div class="mid"><h1>${esc(S.settings.name)}</h1>
+    ${ui.as ? `<form id="login"><label for="pw">${ui.as} password</label><input id="pw" type="password" autocomplete="current-password" maxlength="40">${S.pass[ui.as] || !CONFIG.demo ? '' : `<p>Demo password: <button type="button" class="link" data-act="fillpw">${esc(CONFIG.passwords[ui.as])}</button></p>`}<p id="err" role="alert"></p><button class="btn on">Open</button><div class="under"><button type="button" class="link" data-act="unas">Back</button><button type="button" class="link" data-act="forgot">Forgot password?</button></div></form>`
+      : `<div class="roles">${['Owner', 'Staff', 'Rider'].map(r => `<button class="btn on" data-act="as" data-v="${r}">${r}</button>`).join('')}</div>`}</div>
+    <p class="note">${CONFIG.demo ? 'Demo with sample data.' : ''}</p></main>`;
   const ok = ALLOW[S.role]; if (!ok.includes(ui.page)) ui.page = ok[0];
   const cur = k => ui.page === k ? 'aria-current="page"' : '', rider = S.role === 'Rider', main = ['home', 'orders', 'record', 'deliveries', 'suki'], tabs = [['home', 'Home'], ['orders', 'Orders'], ['new', 'New'], ['record', 'Record']];
   $('#app').innerHTML = `<header class="top"><div class="wrap"><b class="name">${esc(S.settings.name)}</b>${rider ? '' : `<nav aria-label="Screens">${NAV.filter(n => main.includes(n[0])).map(([k, l]) => `<button data-act="go" data-v="${k}" ${cur(k)}>${l}</button>`).join('')}<button data-act="more" ${main.concat('new').includes(ui.page) ? '' : 'aria-current="page"'}>More</button></nav>`}<button class="out" data-act="logout" aria-label="${S.role}, log out">${S.role}${icon('out')}</button></div></header>
   <main id="page">${PAGES[ui.page]()}</main>
-  <footer><div class="wrap"><div><h2>Get this for your water station</h2><p>You are using a demo with sample data. ${CONFIG.offer ? 'Promo price:' : ''}</p>${promo()}</div><a class="btn on" href="${esc(CONFIG.website)}" target="_blank" rel="noopener">Talk to ${esc(CONFIG.madeBy)}</a></div></footer>
+  ${CONFIG.demo ? `<footer><div class="wrap"><div><h2>Get this for your water station</h2><p>You are using a demo with sample data. ${CONFIG.offer ? 'Promo price:' : ''}</p>${promo()}</div><a class="btn on" href="${esc(CONFIG.website)}" target="_blank" rel="noopener">Talk to ${esc(CONFIG.madeBy)}</a></div></footer>` : ''}
   ${rider ? '' : `<nav class="tabs" aria-label="Main screens">${tabs.map(([k, l]) => `<button data-act="go" data-v="${k}" class="${k === 'new' ? 'plus' : ''}" ${cur(k)}>${icon(k)}<span>${l}</span></button>`).join('')}<button data-act="more" ${tabs.some(t => t[0] === ui.page) ? '' : 'aria-current="page"'}>${icon('more')}<span>More</span></button></nav>`}`;
 }
 let splashTimer;
 function splash() {
   clearTimeout(splashTimer); const el = $('#splash');
-  el.innerHTML = `${hero()}<p>${esc(S.settings.name)}</p>`; el.className = 'show';
+  el.innerHTML = `${hero()}<div class="mid"><p class="title">${esc(S.settings.name)}</p></div>`; el.className = 'show';
   splashTimer = setTimeout(() => el.className = '', 1700);
 }
 const blankLog = () => ({ date: dayKey(Date.now()), method: 'Cash', q: {}, amt: {} });
@@ -282,7 +282,7 @@ const message = c => { const l = daysAgo(lastOrder(c.id)); return held().include
 
 /* ---------- actions ---------- */
 const ACT = {
-  as(v) { ui.as = v; render(); $('#pw').focus(); }, fillpw() { $('#pw').value = CONFIG.passwords[ui.as]; },
+  as(v) { ui.as = v; render(); $('#pw').focus(); }, unas() { ui.as = null; render(); }, fillpw() { $('#pw').value = CONFIG.passwords[ui.as]; },
   forgot() { modal(`<h2>Forgot password?</h2><p class="gap">Starting over brings back the demo passwords and sample data. Records and settings on this device are removed.</p><button class="btn full" data-act="startover">Start over</button>`); },
   startover() { S = seed(); before = null; ui.as = null; save(); closeModal(); render(); toast('Demo passwords are back'); },
   logout() { S.role = null; before = null; ui.as = null; ui.draft = null; ui.log = null; $('#toast').className = ''; closeModal(); save(); render(); scrollTo(0, 0); },
