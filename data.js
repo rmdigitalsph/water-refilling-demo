@@ -25,13 +25,13 @@ function seed() {
     ['Unit 7, Acacia Townhomes', '7 Acacia Townhomes', 0, 2, 7, 0, 0, 2, 'Cash', 0, 28]
   ];
   const s = {
-    v: 3, cfg: JSON.stringify(CONFIG.station), day: dayKey(now), role: null, seq: 1000,
+    v: 4, cfg: JSON.stringify(CONFIG.station), day: dayKey(now), role: null, who: null, seq: 1000,
     settings: JSON.parse(JSON.stringify(CONFIG.station)),
     customers: people.map((p, i) => ({
       id: 'c' + i, name: p[0], addr: p[1], phone: '0917 555 0' + (110 + i * 7), usual: { slim: p[2], round: p[3] },
       every: p[4], loan: { slim: p[6], round: p[7] }
     })),
-    orders: [], payments: [], remits: [], tests: [], logs: [], pass: {}, mine: false
+    orders: [], payments: [], remits: [], tests: [], logs: [], acts: [], todo: {}, turnin: {}, reqs: [], pass: {}, mine: false
   };
 
   const add = (o, method) => {
@@ -50,6 +50,11 @@ function seed() {
       add({ cust: 'c' + i, type: 'delivery', items: { slim: p[2], round: p[3], gallon: 0 }, at, done: at + 4e6, status: 'Completed', rider: s.settings.riders[i % s.settings.riders.length], back: { slim: p[2], round: p[3] } },
         p[8] === 'Utang' ? (d <= p[9] ? 'Utang' : 'Cash') : p[8]);
     });
+    // Riders turned over their cash at the end of each past day
+    for (const rider of s.settings.riders) {
+      const n = s.payments.reduce((a, p) => a + (p.rider === rider && p.method === 'Cash' && dayKey(p.at) === dayKey(base) ? p.amount : 0), 0);
+      if (n) s.remits.push({ rider, at: base + 19 * 36e5, expected: n, amount: n });
+    }
     const weekend = [0, 6].includes(new Date(base + 12 * 36e5).getUTCDay());
     for (let k = 0, n = 11 + Math.floor(rnd() * 5) + (weekend ? 6 : 0); k < n; k++) {
       const at = base + (7 + rnd() * 12) * 36e5, x = rnd();
@@ -87,6 +92,13 @@ function seed() {
     { id: 't4', kind: 'TDS reading', at: t0 - 1 * DAY, note: '8 ppm' },
     { id: 't5', kind: 'TDS reading', at: t0 - 2 * DAY, note: '9 ppm' }
   ];
-  if (!CONFIG.demo) s.customers = [], s.orders = [], s.payments = [], s.tests = [];
+  s.todo = { day: dayKey(now), [R1]: s.settings.tasks.slice(0, 2), [R2]: s.settings.tasks.slice() };
+  s.acts = s.orders.filter(o => o.done && dayKey(o.done) === dayKey(now)).map(o => {
+    const p = s.payments.find(x => x.order === o.id);
+    return { at: o.done, who: o.rider || 'Staff', msg: `#${o.no} completed, ${p ? 'paid by ' + p.method : 'added to utang'}` };
+  }).sort((a, b) => b.at - a.at);
+  const twice = s.orders.find(o => !o.cust && o.items.slim === 3 && dayKey(o.at) === dayKey(now));
+  s.reqs = [{ id: 'q1', order: twice.id, no: twice.no, kind: 'Delete', reason: 'Duplicate', note: 'Napindot ko po ulit.', items: null, at: twice.done, status: 'Waiting' }];
+  if (!CONFIG.demo) s.reqs = [], s.acts = [], s.remits = [], s.todo = {}, s.customers = [], s.orders = [], s.payments = [], s.tests = [];
   return s;
 }

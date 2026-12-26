@@ -11,7 +11,9 @@ There is nothing to install or build. Open `index.html` in a browser to run it.
 | Two-color looks and the color circles | `config.js`, under `looks` and `circles` |
 | Demo passwords | `config.js`, under `passwords` |
 | Demo or real copy | `config.js`, `demo` (false hides the demo note, promo and sample data) |
-| Splash and hero picture | `config.js`, `photo`, with the file in `img/` |
+| Background picture and logo | `config.js`, `photos` and `logo`, with the files in `img/` |
+| What staff may do, rider to-do list, reasons for order changes | `config.js`, `staff`, `tasks` and `reasons` |
+| SMS add-on price and texts included | `config.js`, `smsPlan` |
 | Fonts | the Google Fonts link in `index.html` and the first lines of `styles.css` |
 | Sample customers and orders | `data.js` |
 | Container drawings | the pictures in `img/` |
@@ -28,3 +30,4 @@ After that, every update merged into `main` goes live by itself.
 ## Before a real station uses it
 
 The passwords and records live only in one browser. A real client needs a shared online database and server-checked logins.
+Email alerts and SMS also need that server. Keep their keys there, never in these files, because anyone can read them here.
