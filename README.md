@@ -11,7 +11,7 @@ There is nothing to install or build. Open `index.html` in a browser to run it.
 | Two-color looks and the color circles | `config.js`, under `looks` and `circles` |
 | Demo passwords | `config.js`, under `passwords` |
 | Demo or real copy | `config.js`, `demo` (false hides the demo note, promo and sample data) |
-| Background picture and logo | `config.js`, `photos` and `logo`, with the files in `img/` |
+| Store photo, welcome backgrounds and logo | `config.js`, `store`, `photos` and `logo`, with the files in `img/` |
 | What staff may do, rider to-do list, reasons for order changes | `config.js`, `staff`, `tasks` and `reasons` |
 | SMS add-on price and texts included | `config.js`, `smsPlan` |
 | Fonts | the Google Fonts link in `index.html` and the first lines of `styles.css` |

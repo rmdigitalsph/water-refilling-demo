@@ -11,7 +11,7 @@ const CONFIG = {
   offer: { now: 1299, was: 1999 },      // promo shown at the bottom. Use null to hide it.
 
   station: {
-    name: 'Bukal ni Tala',
+    name: 'Waternow',
     heading: 'Clean water, ready for every home.',
     walkin: 30,              // 5-gallon refill, picked up
     delivery: 35,            // 5-gallon refill, delivered
@@ -28,11 +28,13 @@ const CONFIG = {
     tasks: ['Check tires, brakes and gas', 'Check caps and seals', 'Bring change and receipts'],
     // SMS add-on. The owner asks for it in Settings and picks which alerts are worth a text.
     sms: { on: false, phone: '', kinds: { summary: true, request: true, short: true, test: true } },
-    background: 'auto',      // 'auto' changes the picture on each visit. Or one file from photos below.
+    background: 'auto',      // 'auto' changes the welcome page on each visit. Or one file from photos below.
     look: 'Blue', c1: '#0a4fd6', c2: '#ffffff'
   },
 
-  // Background pictures. Add a file to img/ and one more line here to grow the pool.
+  // Picture of the store at the top of every dashboard. Use '' to show a background picture instead.
+  store: 'img/store.webp',
+  // Backgrounds of the welcome page. Add a file to img/ and one more line here to grow the pool.
   photos: [['img/station.webp', 'Round containers'], ['img/bottles.webp', 'Blue bottles']],
   logo: 'sample',           // 'sample' draws the demo logo. Use a file such as 'img/logo.png', or '' for none.
 

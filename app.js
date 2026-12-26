@@ -1,6 +1,6 @@
 /* Water Refilling OS demo. All data stays in this browser. */
 {
-const KEY = 'water-os-demo-3', PHOTO = 'water-os-photo', LOGO = 'water-os-logo', TURN = 'water-os-turn';
+const KEY = 'water-os-demo-3', PHOTO = 'water-os-photo', LOGO = 'water-os-logo', TURN = 'water-os-turn', STORE = 'water-os-store';
 const STEPS = { delivery: ['New', 'Refilling', 'Ready', 'On delivery', 'Completed'], walkin: ['New', 'Refilling', 'Ready', 'Completed'] };
 const METHODS = ['Cash', 'GCash', 'Maya'];
 const TESTS = CONFIG.checks, LATE = CONFIG.keptTooLong;
@@ -9,7 +9,7 @@ const ALLOW = { Owner: NAV.map(n => n[0]).concat('new'), Staff: ['home', 'orders
 // What the owner can allow staff to do, and which buttons each one guards
 const PERMS = { sales: ['See sales totals', 'Money collected today and past days'], utang: ['See and receive utang', 'Balances and payments of suki'], cash: ['Receive cash from riders', 'Confirm what a rider remits'] };
 const GUARD = { payutang: 'utang', showutang: 'utang', remit: 'cash', saveremit: 'cash' };
-const OWNER_ONLY = ['background', 'look', 'color1', 'color2', 'use', 'perm', 'nophoto', 'nologo', 'askclear', 'clear', 'reset', 'csv', 'range', 'editlog', 'dellog', 'delsuki', 'editorder', 'cancel', 'askdelete', 'delorder', 'approve', 'decline', 'email', 'sms', 'smskind'];
+const OWNER_ONLY = ['background', 'look', 'color1', 'color2', 'use', 'perm', 'nophoto', 'nologo', 'nostore', 'askclear', 'clear', 'reset', 'csv', 'range', 'editlog', 'dellog', 'delsuki', 'editorder', 'cancel', 'askdelete', 'delorder', 'approve', 'decline', 'email', 'sms', 'smskind'];
 const RIDER_MAY = ['next', 'complete', 'finish', 'method', 'inc', 'dec', 'close', 'undo', 'logout', 'tick', 'turnin', 'missed'];
 const can = k => S.role === 'Owner' || (S.role === 'Staff' && !!S.settings.staff[k]);
 const allowed = act => !S.role || S.role === 'Owner' || (S.role === 'Rider' ? RIDER_MAY.includes(act) : !OWNER_ONLY.includes(act) && (!GUARD[act] || can(GUARD[act])));
@@ -22,7 +22,7 @@ const date = ms => new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', m
 const daysAgo = ms => Math.round((dayStart(Date.now()) - dayStart(ms)) / DAY);
 const when = ms => { const d = daysAgo(ms); return d === 0 ? time(ms) : d === 1 ? 'Yesterday' : date(ms); };
 
-let photo = null, turn = 0, logoPic = null, S, before = null, toastTimer;
+let photo = null, storePic = null, turn = 0, logoPic = null, S, before = null, toastTimer;
 const ui = { page: 'home', q: '', filter: 'Active', sukiFilter: 'All', range: 7, rider: null, draft: null, pay: null, who: '', as: null, log: null };
 
 const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify([S.role, S.who])); localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* demo still works without storage */ } };
@@ -32,7 +32,9 @@ function load() {
   try { logoPic = localStorage.getItem(LOGO); } catch (e) { logoPic = null; }
   // Each open tab keeps its own login, so owner and staff can sit side by side
   if (S) { let me = null; try { me = JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { me = [S.role, S.who]; } [S.role, S.who] = me || [null, null]; }
+  try { storePic = JSON.parse(localStorage.getItem(STORE)); } catch (e) { storePic = null; }
   if (S && S.v === 3) upgrade();
+  if (S && S.settings.name === 'Bukal ni Tala') S.settings.name = CONFIG.station.name; // the demo's earlier name
   // Untouched sample data is rebuilt each day. Once someone edits anything, their records stay.
   if (!S || S.v !== 4 || (!S.mine && (S.day !== dayKey(Date.now()) || S.cfg !== JSON.stringify(CONFIG.station)))) { const { role = null, who = null } = S || {}; S = seed(); Object.assign(S, { role, who }); if (photo) S.settings.background = 'own'; save(); }
 }
@@ -102,10 +104,12 @@ const part = (t, n, body, cls = '') => `<section class="part ${cls}"><h2>${t}${n
 // The owner's own picture, one chosen from the pool, or the next one in the pool on each visit
 const pool = () => CONFIG.photos.map(p => p[0]);
 const picture = () => { const bg = S.settings.background; return bg === 'own' && photo ? photo : { src: pool().includes(bg) ? bg : pool()[turn % pool().length], cut: false }; };
-const hero = () => { const p = picture(); return `<div class="photo ${p.cut ? 'cutout' : ''}"><img src="${esc(p.src)}" alt="Water refilling station"></div>`; };
+const photoBox = p => `<div class="photo ${p.cut ? 'cutout' : ''}"><img src="${esc(p.src)}" alt="Water refilling station"></div>`;
+const hero = () => photoBox(picture());
+const store = () => storePic || (CONFIG.store ? { src: CONFIG.store, cut: false } : picture());
 const logo = () => { const src = logoPic || (CONFIG.logo === 'sample' ? '' : CONFIG.logo); return src ? `<span class="logo"><img src="${esc(src)}" alt="${esc(S.settings.name)} logo"></span>` : CONFIG.logo ? `<span class="logo">${SAMPLE_LOGO}</span>` : ''; };
-/* The top of every dashboard: picture behind, logo and words in front. */
-const banner = (title, btns = '') => `<section class="hero">${hero()}<div class="wrap say">${logo()}<p>${long()}</p><h1>${title}</h1>${btns}</div></section>`;
+/* The top of every dashboard: the store, then the logo and words beside it. */
+const banner = (title, btns = '') => `<section class="hero">${photoBox(store())}<div class="wrap say">${logo()}<p>${long()}</p><h1>${title}</h1>${btns}</div></section>`;
 const long = () => new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', weekday: 'long', month: 'long', day: 'numeric' }).format(Date.now());
 /* One drawing for each container, with the pieces filled today. */
 const filledToday = () => { const day = dayKey(Date.now()), l = KINDS().filter(k => k !== 'gallon'), T = S.settings.target, n = ['slim', 'round'].reduce((x, k) => x + filled(k, day), 0);
@@ -262,7 +266,8 @@ const PAGES = {
     return page(head('Settings', 'Change it here and the whole system follows.'), `
     ${part('Colors', '', `<div class="looks">${[...Object.entries(CONFIG.looks), ['Custom', [s.c1, s.c2]]].map(([k, c]) => `<button data-act="look" data-v="${k}" aria-pressed="${s.look === k}"><span><i style="--c:${c[0]}"></i><i style="--c:${c[1]}"></i></span>${k === 'Custom' ? 'Custom' : k + ' and white'}</button>`).join('')}</div>${s.look === 'Custom' ? `<h3>First color</h3>${dots(1)}<h3>Second color</h3>${dots(2)}<p class="hint">Text turns dark or light by itself so it stays readable.</p>` : ''}`)}
     ${part('Your logo', '', `<div class="upload logos"><div class="stage">${logo() || '<p>No logo yet</p>'}</div><div><p>Shown on the opening screen, the top bar and every dashboard. A square PNG looks best.</p><div class="inline"><label class="btn" for="logo">Upload logo</label><input class="hide" type="file" id="logo" accept="image/png,image/jpeg,image/webp">${logoPic ? '<button class="btn plain" data-act="nologo">Remove my logo</button>' : ''}</div></div></div>`)}
-    ${part('Background picture', '', `<p>Shown on the opening screen and at the top of every dashboard.</p><div class="pool">${[['auto', 'Change on each visit', pool()], ...CONFIG.photos.map(p => [p[0], p[1], [p[0]]]), ...(photo ? [['own', 'My picture', [photo.src]]] : [])].map(([k, t, l]) => `<button data-act="background" data-v="${esc(k)}" aria-pressed="${s.background === k}"><span>${l.map(x => `<img src="${esc(x)}" alt="">`).join('')}</span><b>${t}</b></button>`).join('')}</div>
+    ${part('Your store photo', '', `<div class="upload">${photoBox(store())}<div><p>Shown at the top of every dashboard. Stand across the street, hold the phone sideways and get the whole sign in.</p><div class="inline"><label class="btn" for="store">Upload store photo</label><input class="hide" type="file" id="store" accept="image/png,image/jpeg,image/webp">${storePic ? '<button class="btn plain" data-act="nostore">Remove my store photo</button>' : ''}</div></div></div>`)}
+    ${part('Welcome page background', '', `<p>Shown behind your logo and name when the system opens.</p><div class="pool">${[['auto', 'Change on each visit', pool()], ...CONFIG.photos.map(p => [p[0], p[1], [p[0]]]), ...(photo ? [['own', 'My picture', [photo.src]]] : [])].map(([k, t, l]) => `<button data-act="background" data-v="${esc(k)}" aria-pressed="${s.background === k}"><span>${l.map(x => `<img src="${esc(x)}" alt="">`).join('')}</span><b>${t}</b></button>`).join('')}</div>
     <div class="inline"><label class="btn" for="photo">Upload my picture</label><input class="hide" type="file" id="photo" accept="image/png,image/jpeg,image/webp">${photo ? '<button class="btn plain" data-act="nophoto">Remove my picture</button>' : ''}<button class="btn plain" data-act="splash">Preview welcome page</button></div>`)}
     ${part('Containers you refill', '', `<div class="uses">${['slim', 'round', 'gallon'].map(k => `<button data-act="use" data-v="${k}" role="switch" aria-checked="${!!s.uses[k]}">${pic(k)}<b>${KIND[k]}</b><span class="switch-dot"></span></button>`).join('')}</div><p class="hint">Turn off what you don’t have. It disappears from the homepage, new orders and records.</p>`)}
     ${part('What staff can do', '', `<div class="uses perms">${Object.entries(PERMS).map(([k, [t, d]]) => `<button data-act="perm" data-v="${k}" role="switch" aria-checked="${!!s.staff[k]}"><span><b>${t}</b><small>${d}</small></span><span class="switch-dot"></span></button>`).join('')}</div><p class="hint">Staff can never delete or edit a saved order. They send a request with a reason, and you approve it. Reports, Settings and passwords are for the owner only. Riders see only their own deliveries.</p>`)}
@@ -334,7 +339,8 @@ const logSum = () => { const K = KINDS(); return `${plural(K.reduce((n, k) => n 
 const whole = v => Math.min(999999, Math.max(0, Math.round(Number(v) || 0)));
 const setPay = l => { S.payments = S.payments.filter(p => p.log !== l.id); if (l.amount) S.payments.push({ id: 'p' + l.id, log: l.id, order: null, cust: null, amount: l.amount, method: l.method, at: l.at, rider: null }); };
 async function hash(role, text) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('water:' + role + ':' + text)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
-function takePhoto(file, asLogo) {
+function takePhoto(file, kind) {
+  const asLogo = kind === 'logo', key = { logo: LOGO, store: STORE, photo: PHOTO }[kind];
   if (!file) return; if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return toast('Choose a PNG, JPG or WebP picture');
   const url = URL.createObjectURL(file), im = new Image();
   im.onerror = () => { URL.revokeObjectURL(url); toast('That picture could not be opened'); };
@@ -345,7 +351,7 @@ function takePhoto(file, asLogo) {
     URL.revokeObjectURL(url);
     for (const max of asLogo ? [480, 240] : [1500, 1000, 700]) {
       const next = { src: draw(max), cut }; if (next.src.length > 2.4e6) continue;
-      try { localStorage.setItem(asLogo ? LOGO : PHOTO, asLogo ? next.src : JSON.stringify(next)); if (asLogo) { logoPic = next.src; render(); } else { photo = next; change('Picture updated', () => { S.settings.background = 'own'; }); before = null; } return toast(asLogo ? 'Logo updated' : 'Picture updated'); } catch (e) { /* try a smaller one */ }
+      try { localStorage.setItem(key, asLogo ? next.src : JSON.stringify(next)); if (asLogo) { logoPic = next.src; render(); } else if (kind === 'store') { storePic = next; render(); } else { photo = next; change('Picture updated', () => { S.settings.background = 'own'; }); before = null; } return toast(asLogo ? 'Logo updated' : 'Picture updated'); } catch (e) { /* try a smaller one */ }
     }
     toast('That picture is too large to save. Try a smaller one.');
   };
@@ -422,6 +428,7 @@ const ACT = {
   perm(v) { const on = !S.settings.staff[v]; change(`Staff: ${PERMS[v][0].toLowerCase()} turned ${on ? 'on' : 'off'}`, () => { S.settings.staff = { ...S.settings.staff, [v]: on }; }); },
   sms() { const m = S.settings.sms, on = !m.on; change(on ? 'SMS alerts selected' : 'SMS request removed', () => { S.settings.sms = { ...m, on, phone: on ? m.phone : '' }; }); },
   smskind(v) { const m = S.settings.sms; change(`${SMS[v][0]}: text ${m.kinds[v] ? 'off' : 'on'}`, () => { S.settings.sms = { ...m, kinds: { ...m.kinds, [v]: !m.kinds[v] } }; }); },
+  nostore() { storePic = null; try { localStorage.removeItem(STORE); } catch (e) { /* nothing saved */ } render(); toast('Store photo removed'); },
   nologo() { logoPic = null; try { localStorage.removeItem(LOGO); } catch (e) { /* nothing saved */ } render(); toast('Logo removed'); },
   background(v) { change('Background changed', () => { S.settings.background = v; }); },
   splash() { if (S.settings.background === 'auto') { turn++; render(); } splash(); },
@@ -538,7 +545,7 @@ document.addEventListener('click', e => {
   if (document.activeElement === document.body) { const same = [...document.querySelectorAll('[data-act]')].find(x => x.dataset.act === act && x.dataset.v === v && x.dataset.id === id && x.dataset.k === k); if (same) same.focus({ preventScroll: true }); }
 });
 document.addEventListener('change', e => {
-  if (S.role === 'Owner' && ['photo', 'logo'].includes(e.target.id)) takePhoto(e.target.files[0], e.target.id === 'logo');
+  if (S.role === 'Owner' && ['photo', 'logo', 'store'].includes(e.target.id)) takePhoto(e.target.files[0], e.target.id);
   if (e.target.id === 'any1') ACT.color1(e.target.value); if (e.target.id === 'any2') ACT.color2(e.target.value);
   if (e.target.id === 'l-date') ui.log.date = e.target.value;
 });
