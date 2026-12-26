@@ -175,7 +175,7 @@ footer{background:var(--c1);color:var(--on1)}footer .wrap{display:flex;flex-wrap
   .say,.is-rider .say{align-content:start;min-height:0;padding-block:calc(min(76vw,420px) - 46px) 30px}.say .logo{--logo:76px;margin-bottom:18px}.hero h1{max-width:none;font-size:clamp(34px,10vw,46px)}.hero .inline{margin-top:20px;width:100%}.hero .inline .btn{flex:1;padding-inline:12px}
   .can-row{flex-direction:column;align-items:flex-start;gap:10px}.can-row .can{height:170px;width:auto}.can-row b{font-size:clamp(34px,11vw,50px)}.n1 .can-row{flex-direction:row;align-items:center}
   .money .wrap{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 16px;padding-block:24px}.money b{font-size:clamp(22px,7.4vw,32px)}.money .m3{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.money .m3 b{font-size:clamp(17px,5.6vw,26px)}
-  .period .inline>div{flex:1 1 120px}
+  .period .inline>div{flex:1 1 140px}
   .acts li{grid-template-columns:minmax(0,1fr) auto}.acts span{grid-column:1/-1;grid-row:2}.next{margin-top:22px}
   .row.wide{flex-wrap:wrap}.row.wide>.open,.row.wide>p{flex:1 1 100%}.row.wide>.price,.row.wide>.pay{flex:1;text-align:start}
   .fields,.fields.three,.upload,.uses,.uses.perms{grid-template-columns:minmax(0,1fr)}.sheet .fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px;align-items:end}.full-s{width:100%}

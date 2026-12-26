@@ -16,6 +16,7 @@ const CONFIG = {
     walkin: 30,              // 5-gallon refill, picked up
     delivery: 35,            // 5-gallon refill, delivered
     gallon: 10,              // 1-gallon bottle
+    fresh: 200,              // new container the customer buys and keeps, water included. 0 hides it.
     target: 60,              // containers to refill each day, 0 for no target
     riders: ['Jomar', 'Dodong'],
     slim: 120,               // slim containers owned
@@ -51,6 +52,7 @@ const CONFIG = {
 
   // Why staff ask the owner to change or delete an order
   reasons: ['Duplicate', 'Typed wrong', 'Wrong customer', 'Customer cancelled', 'Other'],
+  containerReasons: ['Containers returned', 'Wrong count', 'Lost or broken', 'Other'],
 
   // Days between each check
   checks: { 'Bacteriological test': 30, 'Physical-chemical test': 182, 'Filter change': 45, 'TDS reading': 1 },

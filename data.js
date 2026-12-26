@@ -24,7 +24,7 @@ function seed() {
     ['Garcia Family', '15 Narra St.', 2, 0, 6, 0, 3, 0, 'Cash', 0, 24],
     ['Unit 7, Acacia Townhomes', '7 Acacia Townhomes', 0, 2, 7, 0, 0, 2, 'Cash', 0, 28],
     ['Tita Cora Eatery', '22 Rizal Ave.', 0, 3, 3, 1, 0, 3, 'GCash', 0, 0, 7],
-    ['Navarro Family', '5 Acacia St.', 1, 0, 4, 2, 1, 0, 'Cash', 0, 0, 6]
+    ['Navarro Family', '5 Acacia St.', 1, 0, 4, 2, 0, 0, 'Cash', 0, 0, 6, true]   // bought a new container first
   ];
   const s = {
     v: 4, cfg: JSON.stringify(CONFIG.station), day: dayKey(now), role: null, who: null, seq: 1000,
@@ -38,8 +38,9 @@ function seed() {
 
   const add = (o, method) => {
     o.id = 'o' + (++s.seq); o.no = s.seq;
-    const price = o.type === 'delivery' ? s.settings.delivery : s.settings.walkin;
-    o.total = (o.items.slim + o.items.round) * price + o.items.gallon * s.settings.gallon;
+    o.prices = { each: o.type === 'delivery' ? s.settings.delivery : s.settings.walkin, gallon: s.settings.gallon, fresh: s.settings.fresh };
+    o.items = { nslim: 0, nround: 0, ...o.items };
+    o.total = (o.items.slim + o.items.round) * o.prices.each + o.items.gallon * o.prices.gallon + (o.items.nslim + o.items.nround) * o.prices.fresh;
     s.orders.push(o);
     if (method && method !== 'Utang') s.payments.push({ id: 'p' + s.seq, order: o.id, cust: o.cust, amount: o.total, method, at: o.done, rider: o.type === 'delivery' ? o.rider : null });
   };
@@ -49,7 +50,8 @@ function seed() {
     people.forEach((p, i) => {
       if ((d - p[5]) % p[4] !== 0 || (p[10] && d < p[10]) || (p[11] && d > p[11])) return;
       const at = base + (8 + rnd() * 7) * 36e5;
-      add({ cust: 'c' + i, type: 'delivery', items: { slim: p[2], round: p[3], gallon: 0 }, at, done: at + 4e6, status: 'Completed', rider: s.settings.riders[i % s.settings.riders.length], back: { slim: p[2], round: p[3] } },
+      const buys = p[12] && !s.orders.some(o => o.cust === 'c' + i), slim = buys ? 0 : p[2], round = buys ? 0 : p[3];
+      add({ cust: 'c' + i, type: 'delivery', items: { slim, round, gallon: 0, ...(buys ? { nslim: p[2], nround: p[3] } : {}) }, at, done: at + 4e6, status: 'Completed', rider: s.settings.riders[i % s.settings.riders.length], back: { slim, round } },
         p[8] === 'Utang' ? (d <= p[9] ? 'Utang' : 'Cash') : p[8]);
     });
     // Riders turned over their cash at the end of each past day

@@ -1,6 +1,6 @@
 /* Container pictures and the small icons. */
-const KIND = { slim: 'Slim', round: 'Round', gallon: '1 gallon' };
-const pic = (k, cls = '') => `<img class="can ${cls}" src="img/${k}.webp" alt="">`;
+const KIND = { slim: 'Slim', round: 'Round', gallon: '1 gallon', nslim: 'New slim', nround: 'New round' };
+const pic = (k, cls = '') => `<img class="can ${cls}" src="img/${k.replace(/^n/, '')}.webp" alt="">`;
 
 const ICON = {
   home: 'M3 9l2-5h14l2 5M3 9h18M5 9v11h14V9M10 20v-6h4v6', orders: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', deliveries: 'M2 6h12v10H2zM14 10h4l4 3v3h-8M6 19a2 2 0 100-4 2 2 0 000 4zM18 19a2 2 0 100-4 2 2 0 000 4z',

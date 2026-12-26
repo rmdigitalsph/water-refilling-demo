@@ -9,7 +9,7 @@ const ALLOW = { Owner: NAV.map(n => n[0]).concat('new'), Staff: ['home', 'orders
 // What the owner can allow staff to do, and which buttons each one guards
 const PERMS = { sales: ['See sales totals', 'Money collected today and past days'], utang: ['See and receive utang', 'Balances and payments of suki'], cash: ['Receive cash from riders', 'Confirm what a rider remits'] };
 const GUARD = { payutang: 'utang', showutang: 'utang', remit: 'cash', saveremit: 'cash' };
-const OWNER_ONLY = ['background', 'look', 'color1', 'color2', 'use', 'perm', 'nophoto', 'nologo', 'nostore', 'askclear', 'clear', 'reset', 'xlsx', 'pdf', 'range', 'people', 'addmethod', 'delmethod', 'editlog', 'dellog', 'delsuki', 'editorder', 'cancel', 'askdelete', 'delorder', 'approve', 'decline', 'email', 'sms', 'smskind'];
+const OWNER_ONLY = ['background', 'look', 'color1', 'color2', 'use', 'perm', 'nophoto', 'nologo', 'nostore', 'askclear', 'clear', 'reset', 'xlsx', 'pdf', 'range', 'people', 'addmethod', 'delmethod', 'editlog', 'dellog', 'delsuki', 'delsukiyes', 'editorder', 'cancel', 'askdelete', 'delorder', 'approve', 'decline', 'email', 'sms', 'smskind'];
 const RIDER_MAY = ['next', 'complete', 'finish', 'method', 'inc', 'dec', 'close', 'undo', 'logout', 'tick', 'turnin', 'missed'];
 const can = k => S.role === 'Owner' || (S.role === 'Staff' && !!S.settings.staff[k]);
 const allowed = act => !S.role || S.role === 'Owner' || (S.role === 'Rider' ? RIDER_MAY.includes(act) : !OWNER_ONLY.includes(act) && (!GUARD[act] || can(GUARD[act])));
@@ -34,6 +34,8 @@ function load() {
   if (S) { let me = null; try { me = JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { me = [S.role, S.who]; } [S.role, S.who] = me || [null, null]; }
   try { storePic = JSON.parse(localStorage.getItem(STORE)); } catch (e) { storePic = null; }
   if (S && S.v === 3) upgrade();
+  if (S && S.settings.fresh === undefined) S.settings.fresh = CONFIG.station.fresh;
+  if (S && S.v === 4) S.orders.forEach(o => { o.prices = priceOf(o); }); // before any price can change
   if (S && !S.settings.methods) S.settings.methods = [...CONFIG.station.methods];
   if (S && S.settings.name === 'Bukal ni Tala') S.settings.name = CONFIG.station.name; // the demo's earlier name
   // Untouched sample data is rebuilt each day. Once someone edits anything, their records stay.
@@ -60,17 +62,30 @@ function toast(msg, undo) {
 }
 
 /* ---------- figures, all from the same order and payment records ---------- */
-const cust = id => S.customers.find(c => c.id === id);
+// Removed suki leave the lists, but their name stays on past orders and reports
+const everyone = () => [...S.customers, ...(S.gone || [])];
+const cust = id => everyone().find(c => c.id === id);
 const custName = o => o.cust ? (cust(o.cust) || {}).name || 'Removed suki' : 'Walk-in';
 const isToday = ms => ms && dayKey(ms) === dayKey(Date.now());
 const qty = o => o.items.slim + o.items.round;
-const uses = k => S.settings.uses[k];
-const KINDS = () => ['slim', 'round', 'gallon'].filter(uses);
-const itemText = i => [i.slim && i.slim + ' slim', i.round && i.round + ' round', i.gallon && i.gallon + ' × 1-gallon'].filter(Boolean).join(', ') || 'No items';
+const uses = k => k[0] === 'n' ? S.settings.uses[k.slice(1)] && S.settings.fresh > 0 : S.settings.uses[k];
+// Refills, and new containers a customer buys and keeps. Only refills are lent, so only they count as borrowed.
+const REFILL = ['slim', 'round', 'gallon'], FRESH = ['nslim', 'nround'], ALL = [...REFILL, ...FRESH];
+const KINDS = () => ALL.filter(uses);
+const noItems = () => ({ slim: 0, round: 0, gallon: 0, nslim: 0, nround: 0 });
+const addItems = l => l.reduce((n, o) => { ALL.forEach(k => { n[k] += o.items[k] || 0; }); return n; }, noItems());
+const sameItems = (a, b) => ALL.every(k => (a[k] || 0) === (b[k] || 0));
+const pieces = items => ALL.reduce((n, k) => n + (items[k] || 0), 0);
+const itemText = i => [i.slim && i.slim + ' slim', i.round && i.round + ' round', i.gallon && i.gallon + ' × 1-gallon', i.nslim && i.nslim + ' new slim', i.nround && i.nround + ' new round'].filter(Boolean).join(', ') || 'No items';
 const waiting = () => S.reqs.filter(q => q.status === 'Waiting');
 const asked = o => waiting().find(q => q.order === o.id);
-const filled = (k, day) => S.orders.reduce((n, o) => n + (o.status === 'Completed' && dayKey(o.done) === day ? o.items[k] : 0), 0) + S.logs.reduce((n, l) => n + (l.kind === k && dayKey(l.at) === day ? l.qty : 0), 0);
-const usual = c => ({ slim: uses('slim') ? c.usual.slim : 0, round: uses('round') ? c.usual.round : 0, gallon: 0 });
+const askedLoan = id => waiting().find(q => q.cust === id);
+// The request holds the difference, so orders completed while it waits still count
+const loanAfter = q => { const c = cust(q.cust); return Object.fromEntries(['slim', 'round'].map(k => [k, Math.max(0, (c ? c.loan[k] : q.from[k]) + q.loan[k] - q.from[k])])); };
+const loanText = l => itemText({ ...l, gallon: 0 }).replace('No items', 'none');
+const reqName = q => q.cust ? (cust(q.cust) || { name: 'Removed suki' }).name : '#' + q.no;
+const filled = (k, day) => { const a = Date.parse(day + 'T00:00:00+08:00'), on = ms => ms >= a && ms < a + DAY; return S.orders.reduce((n, o) => n + (o.status === 'Completed' && on(o.done) ? o.items[k] || 0 : 0), 0) + S.logs.reduce((n, l) => n + (l.kind === k && on(l.at) ? l.qty : 0), 0); };
+const usual = c => ({ slim: uses('slim') ? c.usual.slim : 0, round: uses('round') ? c.usual.round : 0, gallon: 0, nslim: 0, nround: 0 });
 const paidOn = o => S.payments.reduce((n, p) => n + (p.order === o.id ? p.amount : 0), 0);
 const utang = id => {
   const paid = S.payments.reduce((n, p) => n + (p.cust === id ? p.amount : 0), 0);
@@ -80,6 +95,9 @@ const active = () => S.orders.filter(o => !['Completed', 'Cancelled'].includes(o
 const lastOrder = id => S.orders.reduce((m, o) => o.cust === id && o.status !== 'Cancelled' && o.at > m ? o.at : m, 0);
 const due = () => S.customers.filter(c => { const l = lastOrder(c.id); return l && daysAgo(l) >= c.every && !active().some(o => o.cust === c.id); });
 const loaned = c => c.loan.slim + c.loan.round;
+const owes = c => utang(c.id) > 0 || loaned(c) > 0;
+// A change to a past order can leave a removed suki owing again, so they return to the list
+const bringBack = c => { if (c && (S.gone || []).includes(c) && owes(c)) { S.gone = S.gone.filter(x => x !== c); S.customers.push(c); } };
 const held = () => S.customers.filter(c => loaned(c) > 0 && lastOrder(c.id) && daysAgo(lastOrder(c.id)) >= LATE);
 /* Customer groups: new, regular, who came on a day, and whom to follow up */
 const firstOrder = c => S.orders.reduce((m, o) => o.cust === c.id && o.status !== 'Cancelled' && (!m || o.at < m) ? o.at : m, c.since || 0);
@@ -138,8 +156,8 @@ const logo = () => { const src = logoPic || (CONFIG.logo === 'sample' ? '' : CON
 const banner = (title, btns = '') => `<section class="hero">${photoBox(store())}<div class="wrap say">${logo()}<p>${long()}</p><h1>${title}</h1>${btns}</div></section>`;
 const long = () => new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', weekday: 'long', month: 'long', day: 'numeric' }).format(Date.now());
 /* One drawing for each container, with the pieces filled today. */
-const filledToday = () => { const day = dayKey(Date.now()), l = KINDS().filter(k => k !== 'gallon'), T = S.settings.target, n = ['slim', 'round'].reduce((x, k) => x + filled(k, day), 0);
-  return `<section class="wrap filled n${l.length}"><h2>Filled today</h2><div class="cans">${l.map(k => `<div class="can-row">${pic(k)}<p><b><i>=</i> ${filled(k, day)}</b> pcs<small>${KIND[k]}, 5 gallon</small></p></div>`).join('') || empty('Turn on a container in Settings to count it here.')}</div>
+const filledToday = () => { const day = dayKey(Date.now()), full = k => filled(k, day) + filled('n' + k, day), l = ['slim', 'round'].filter(uses), T = S.settings.target, n = ['slim', 'round'].reduce((x, k) => x + full(k), 0);
+  return `<section class="wrap filled n${l.length}"><h2>Filled today</h2><div class="cans">${l.map(k => `<div class="can-row">${pic(k)}<p><b><i>=</i> ${full(k)}</b> pcs<small>${KIND[k]}, 5 gallon</small></p></div>`).join('') || empty('Turn on a container in Settings to count it here.')}</div>
   ${T > 0 ? `<div class="goal"><div class="track"><i style="width:${Math.min(100, n / T * 100)}%"></i></div><p>${n >= T ? `Target of ${T} reached` : `${n} of ${T} for today’s target`}${uses('gallon') ? `, plus ${filled('gallon', day)} × 1-gallon` : ''}</p></div>` : uses('gallon') ? `<p class="goal">Plus ${filled('gallon', day)} × 1-gallon bottles</p>` : ''}</section>`; };
 function alerts() {
   return [
@@ -151,24 +169,24 @@ function alerts() {
 const alertList = l => l.length ? `<ul>${l.map(x => `<li class="row"><p>${x[2]}</p><button class="btn small plain" data-act="${x[0]}" data-v="${esc(x[1])}">${x[3]}</button></li>`).join('')}</ul>` : empty('All clear today.');
 
 const actList = l => `<ul class="acts">${l.map(a => { const no = (/#(\d+)/.exec(a.msg) || [])[1], o = no && S.orders.find(x => x.no === Number(no)); return `<li><b>${esc(a.who)}</b><span>${o ? `<button class="link" data-act="order" data-id="${o.id}">${esc(a.msg)}</button>` : esc(a.msg)}</span><small>${isToday(a.at) ? time(a.at) : date(a.at) + ', ' + time(a.at)}</small></li>`; }).join('')}</ul>`;
-const reqText = q => q.kind === 'Delete' ? 'Delete it' : `Change to ${itemText(q.items)}`;
+const reqText = q => q.cust ? `Change borrowed containers from ${loanText(q.from)} to ${loanText(q.loan)}` : q.kind === 'Delete' ? 'Delete it' : `Change to ${itemText(q.items)}`;
 /* Owner approves or declines. Staff see what happened to what they asked. */
 function requests() {
   const owner = S.role === 'Owner', l = owner ? waiting() : S.reqs.filter(q => q.status === 'Waiting' || isToday(q.done)).slice(0, 5); if (!l.length) return '';
-  return part(owner ? 'Requests from staff' : 'What you asked the owner', l.length, `<ul>${l.map(q => { const o = S.orders.find(x => x.id === q.order); return `<li class="row wide"><p><b>#${q.no}${o ? ', ' + esc(custName(o)) : ''}: ${reqText(q)}</b><small>${esc(q.reason)}${q.note ? '. ' + esc(q.note) : ''}</small><small>${o ? `Now ${itemText(o.items)}, ${peso(o.total)}. ` : ''}Asked ${when(q.at)}</small></p>${owner ? `<button class="btn small" data-act="approve" data-id="${q.id}">Approve</button><button class="btn small plain" data-act="decline" data-id="${q.id}">Decline</button><button class="link" data-act="email" data-id="${q.id}">See email</button>` : `<span class="pay"><b>${q.status === 'Waiting' ? 'Waiting' : q.status}</b></span>${q.status === 'Waiting' ? `<button class="btn small plain" data-act="takeback" data-id="${q.id}">Take back</button>` : ''}`}</li>`; }).join('')}</ul>`);
+  return part(owner ? 'Requests from staff' : 'What you asked the owner', l.length, `<ul>${l.map(q => { const o = S.orders.find(x => x.id === q.order); return `<li class="row wide"><p><b>${esc(reqName(q))}${o ? ', ' + esc(custName(o)) : ''}: ${reqText(q)}</b><small>${esc(q.reason)}${q.note ? '. ' + esc(q.note) : ''}</small><small>${o ? `Now ${itemText(o.items)}, ${peso(o.total)}. ` : q.cust && q.status === 'Waiting' && cust(q.cust) ? `Now ${loanText(cust(q.cust).loan)}, ${loanText(loanAfter(q))} after approval. ` : ''}Asked ${when(q.at)}</small></p>${owner ? `<button class="btn small" data-act="approve" data-id="${q.id}">Approve</button><button class="btn small plain" data-act="decline" data-id="${q.id}">Decline</button><button class="link" data-act="email" data-id="${q.id}">See email</button>` : `<span class="pay"><b>${q.status === 'Waiting' ? 'Waiting' : q.status}</b></span>${q.status === 'Waiting' ? `<button class="btn small plain" data-act="takeback" data-id="${q.id}">Take back</button>` : ''}`}</li>`; }).join('')}</ul>`);
 }
 
 /* SMS alerts for the owner. Plain letters only and up to 160 characters, so each alert costs one text. */
 const SMS = {
-  summary: ['Daily closing summary', 30, 'one each night'], request: ['Staff asks to edit or delete an order', 10, 'only when it happens'],
+  summary: ['Daily closing summary', 30, 'one each night'], request: ['Staff asks for a change', 10, 'only when it happens'],
   short: ['Rider remits short cash', 4, 'only when it happens'], test: ['Water test is due', 2, '3 days before']
 };
 function smsText(k) {
   const pays = S.payments.filter(p => isToday(p.at)), sum = m => pays.reduce((n, p) => n + (!m || p.method === m ? p.amount : 0), 0), day = dayKey(Date.now()), q = waiting()[0], R = S.settings.riders, late = [...S.remits].reverse().find(x => x.amount < x.expected);
   const test = Object.keys(TESTS).filter(x => x !== 'TDS reading').map(testState).sort((a, b) => a.left - b.left)[0], owe = S.customers.reduce((n, c) => n + Math.max(0, utang(c.id)), 0);
   const body = {
-    summary: () => `${date(Date.now())}: ${filled('slim', day) + filled('round', day)} refills, ${peso(sum())} collected. Cash ${peso(sum('Cash'))}, online ${peso(sum() - sum('Cash'))}. With riders ${peso(R.reduce((n, r) => n + riderCash(r), 0))}. Utang ${peso(owe)}.`,
-    request: () => q ? `Staff asks to ${q.kind.toLowerCase()} order #${q.no}. Reason: ${q.reason}. Open the system to approve or decline.` : 'Staff asks to delete order #1535. Reason: Duplicate. Open the system to approve or decline.',
+    summary: () => `${date(Date.now())}: ${filled('slim', day) + filled('round', day)} refills${filled('nslim', day) + filled('nround', day) ? `, ${filled('nslim', day) + filled('nround', day)} new` : ''}, ${peso(sum())} collected. Cash ${peso(sum('Cash'))}, online ${peso(sum() - sum('Cash'))}. With riders ${peso(R.reduce((n, r) => n + riderCash(r), 0))}. Utang ${peso(owe)}.`,
+    request: () => q && q.cust ? `Staff asks to change the borrowed containers of ${reqName(q).slice(0, 40)}. Reason: ${q.reason}. Open the system to approve or decline.` : q ? `Staff asks to ${q.kind.toLowerCase()} order #${q.no}. Reason: ${q.reason}. Open the system to approve or decline.` : 'Staff asks to delete order #1535. Reason: Duplicate. Open the system to approve or decline.',
     short: () => late ? `${late.rider} remitted ${peso(late.amount)}, expected ${peso(late.expected)}. Short ${peso(late.expected - late.amount)}.` : `${R[0]} remitted P200, expected P280. Short P80.`,
     test: () => `${test.kind} ${!test.last ? 'has no record yet' : test.left < 0 ? 'is ' + plural(-test.left, 'day') + ' late' : test.left === 0 ? 'is due today' : 'is due in ' + plural(test.left, 'day')}. Book it now to stay ready for inspection.`
   }[k]();
@@ -190,7 +208,7 @@ function customerPanel() {
   const row = (c, small, end) => `<li class="row"><button class="open" data-act="suki" data-id="${c.id}"><b>${esc(c.name)}</b>${small}</button>${end}</li>`, small = t => `<small>${t}</small>`;
   const list = {
     'Follow up': () => F.length ? `<ul>${F.map(f => row(f.c, f.why.map(w => small(esc(w))).join('') + (f.told ? small('<b>Messaged ' + time(f.told) + '</b>') : ''), `<button class="btn small ${f.told ? 'plain' : ''}" data-act="remind" data-id="${f.c.id}">${f.told ? 'Again' : 'Message'}</button>`)).join('')}</ul>` : empty('Nobody to follow up today.'),
-    'Per day': () => `<label for="c-day">Customers on</label><input type="date" id="c-day" max="${dayKey(Date.now())}" value="${day}"><ul>${came.map(c => { const l = todays.filter(o => o.cust === c.id); return row(c, small(itemText(l.reduce((n, o) => ({ slim: n.slim + o.items.slim, round: n.round + o.items.round, gallon: n.gallon + o.items.gallon }), { slim: 0, round: 0, gallon: 0 }))), `<span class="price">${peso(l.reduce((n, o) => n + o.total, 0))}</span>`); }).join('')}${walk.length ? `<li class="row"><p><b>${plural(walk.length, 'walk-in')}</b></p><span class="price">${peso(walk.reduce((n, o) => n + o.total, 0))}</span></li>` : ''}</ul>${came.length + walk.length ? '' : empty('No customers on this day.')}`,
+    'Per day': () => `<label for="c-day">Customers on</label><input type="date" id="c-day" max="${dayKey(Date.now())}" value="${day}"><ul>${came.map(c => { const l = todays.filter(o => o.cust === c.id); return row(c, small(itemText(addItems(l))), `<span class="price">${peso(l.reduce((n, o) => n + o.total, 0))}</span>`); }).join('')}${walk.length ? `<li class="row"><p><b>${plural(walk.length, 'walk-in')}</b></p><span class="price">${peso(walk.reduce((n, o) => n + o.total, 0))}</span></li>` : ''}</ul>${came.length + walk.length ? '' : empty('No customers on this day.')}`,
     New: () => N.length ? `<ul>${N.map(c => row(c, small(firstOrder(c) ? `First order ${daysAgo(firstOrder(c)) ? plural(daysAgo(firstOrder(c)), 'day') + ' ago' : 'today'}` : 'No order yet') + small(plural(recent(c), 'order')), '')).join('')}</ul>` : empty(`No new customers in ${CONFIG.newFor} days.`),
     Regular: () => G.length ? `<ul>${G.sort((a, b) => recent(b) - recent(a)).map(c => row(c, small(`${recent(c)} orders in 30 days`) + small(`Usual: ${itemText(usual(c))}`), `<button class="btn small plain" data-act="reorder" data-id="${c.id}">Order</button>`)).join('')}</ul>` : empty('Regulars show up after a few orders.')
   };
@@ -222,25 +240,25 @@ const PAGES = {
     ${owner ? part('Team activity', '', S.acts.length ? actList(S.acts.slice(0, 6)) + '<button class="btn plain" data-act="go" data-v="team">See everything</button>' : empty('What staff and riders do shows up here.')) : ''}</div>${customerPanel()}</div>`;
   },
   record() {
-    const d = ui.log || (ui.log = blankLog()), K = KINDS(), days = Array.from({ length: 7 }, (_, i) => dayKey(Date.now() - i * DAY)), mine = [...S.logs].sort((a, b) => b.at - a.at).slice(0, 20);
+    const d = ui.log || (ui.log = blankLog()), K = KINDS(), days = Array.from({ length: 7 }, (_, i) => dayKey(Date.now() - i * DAY)), seen = K.filter(k => REFILL.includes(k) || days.some(x => filled(k, x))), mine = [...S.logs].sort((a, b) => b.at - a.at).slice(0, 20);
     const got = {}; S.payments.forEach(p => { const k = dayKey(p.at); got[k] = (got[k] || 0) + p.amount; });
     return page(head('Items sold', 'How many containers you sold each day. Orders are counted for you, so type only the sales that were not entered as orders.'), `<form id="logform" class="logbox"><div class="fields"><div><label for="l-date">Date</label><input id="l-date" type="date" max="${dayKey(Date.now())}" value="${d.date}" required></div><div><span class="label">Paid by</span>${seg('lmethod', METHODS(), d.method)}</div></div>
-      ${K.map(k => `<div class="logrow">${pic(k)}<b>${KIND[k]}</b><div><label for="lq-${k}">Pieces</label><div class="count"><button type="button" data-act="lless" data-k="${k}" aria-label="Less ${KIND[k]}">−</button><input id="lq-${k}" type="number" min="0" max="9999" inputmode="numeric" value="${esc(d.q[k] ?? '')}" placeholder="0"><button type="button" data-act="lmore" data-k="${k}" aria-label="More ${KIND[k]}">+</button></div></div><div><label for="la-${k}">Amount (₱)</label><input id="la-${k}" type="number" min="0" inputmode="numeric" value="${esc(logAmt(k))}" placeholder="0"></div></div>`).join('')}
+      ${K.map(k => `<div class="logrow">${pic(k)}<b>${KIND[k]}<small>${peso(kindPrice(k))}${FRESH.includes(k) ? ', sold with the container' : ''}</small></b><div><label for="lq-${k}">Pieces</label><div class="count"><button type="button" data-act="lless" data-k="${k}" aria-label="Less ${KIND[k]}">−</button><input id="lq-${k}" type="number" min="0" max="9999" inputmode="numeric" value="${esc(d.q[k] ?? '')}" placeholder="0"><button type="button" data-act="lmore" data-k="${k}" aria-label="More ${KIND[k]}">+</button></div></div><div><label for="la-${k}">Amount (₱)</label><input id="la-${k}" type="number" min="0" inputmode="numeric" value="${esc(logAmt(k))}" placeholder="0"></div></div>`).join('')}
       <div class="logend"><p id="lsum">${logSum()}</p><button class="btn">Save items sold</button></div><p id="err" role="alert"></p></form>
-    ${part('Sold in the last 7 days', '', `<div class="scroll"><table><thead><tr><th>Day</th>${K.map(k => `<th>${KIND[k]}</th>`).join('')}${can('sales') ? '<th>Collected</th>' : ''}</tr></thead><tbody>${days.map((x, i) => `<tr><td>${i ? date(Date.parse(x + 'T12:00:00+08:00')) : 'Today'}</td>${K.map(k => `<td>${filled(k, x)}</td>`).join('')}${can('sales') ? `<td>${peso(got[x] || 0)}</td>` : ''}</tr>`).join('')}</tbody></table></div><p class="hint">Finished orders and what you typed, added together. ${S.role === 'Owner' ? 'For money, other dates and printing, open Reports.' : ''}</p>`)}
+    ${part('Sold in the last 7 days', '', `<div class="scroll"><table><thead><tr><th>Day</th>${seen.map(k => `<th>${KIND[k]}</th>`).join('')}${can('sales') ? '<th>Collected</th>' : ''}</tr></thead><tbody>${days.map((x, i) => `<tr><td>${i ? date(Date.parse(x + 'T12:00:00+08:00')) : 'Today'}</td>${seen.map(k => `<td>${filled(k, x)}</td>`).join('')}${can('sales') ? `<td>${peso(got[x] || 0)}</td>` : ''}</tr>`).join('')}</tbody></table></div><p class="hint">Finished orders and what you typed, added together. ${S.role === 'Owner' ? 'For money, other dates and printing, open Reports.' : ''}</p>`)}
     ${part('What you typed', mine.length, mine.length ? `<ul>${mine.map(l => `<li class="row">${pic(l.kind)}<p><b>${l.qty} ${KIND[l.kind].toLowerCase()}</b><small>${date(l.at)}, ${peso(l.amount)} ${esc(l.method)}</small></p>${can('edit') ? `<button class="btn small plain" data-act="editlog" data-id="${l.id}">Edit</button>` : ''}</li>`).join('')}</ul>` : empty('Nothing typed yet.'))}`);
   },
   orders() {
     return page(head('Orders', (S.role === 'Staff' ? 'Tap a step to move an order. Tap the name to see it, or to ask the owner to change it.' : 'Tap a step to move an order. Tap the name to see who did what, edit or delete.')), `<div class="tools"><input id="q" type="search" placeholder="Search name or order number" aria-label="Search orders" value="${esc(ui.q)}"><div class="seg" role="group">${[['Active', 'To do'], ['Completed', 'Completed'], ['Unpaid', 'Unpaid'], ['All', 'All']].map(([v, l]) => `<button data-act="filter" data-v="${v}" aria-pressed="${ui.filter === v}">${l}${v === 'Active' ? ' ' + active().length : ''}</button>`).join('')}</div></div><div class="with-side"><div id="list">${orderList()}</div>${customerPanel()}</div>`);
   },
   new() {
-    const d = ui.draft || (ui.draft = blank()), c = cust(d.cust), price = d.type === 'delivery' ? S.settings.delivery : S.settings.walkin;
-    const T = KINDS().map(k => [k, KIND[k], k === 'gallon' ? S.settings.gallon : price]);
+    const d = ui.draft || (ui.draft = blank()), c = cust(d.cust), P = priceNow(d.type), tap = l => `<div class="tap">${l.map(k => [k, KIND[k], unitPrice(k, P)]).map(TAP).join('')}</div>`, fresh = FRESH.filter(uses);
+    const TAP = ([k, l, p]) => `<div class="${d.items[k] ? 'has' : ''}"><button class="add" data-act="inc" data-k="${k}" aria-label="Add ${l}">${pic(k)}<b>${l}</b><small>${peso(p)}</small></button><div class="count"><button data-act="dec" data-k="${k}" aria-label="Less ${l}">−</button><output>${d.items[k]}</output><button data-act="inc" data-k="${k}" aria-label="More ${l}">+</button></div></div>`;
     return page(head('New order', 'Tap a container to add it.'), `<div class="two lead"><section>
       ${seg('type', ['Walk-in', 'Delivery'], d.type === 'delivery' ? 'Delivery' : 'Walk-in')}
-      <div class="tap">${T.map(([k, l, p]) => `<div class="${d.items[k] ? 'has' : ''}"><button class="add" data-act="inc" data-k="${k}" aria-label="Add ${l}">${pic(k)}<b>${l}</b><small>${peso(p)}</small></button><div class="count"><button data-act="dec" data-k="${k}" aria-label="Less ${l}">−</button><output>${d.items[k]}</output><button data-act="inc" data-k="${k}" aria-label="More ${l}">+</button></div></div>`).join('')}</div>
+      ${fresh.length ? '<h3>Refill</h3>' : ''}${tap(REFILL.filter(uses))}${fresh.length ? `<h3>New container</h3><p class="hint">The customer buys the container and keeps it. Their next orders are refills.</p>${tap(fresh)}` : ''}
       <h3>${d.type === 'delivery' ? 'Deliver to' : 'Customer'}</h3>
-      ${c ? `<div class="chosen"><b>${esc(c.name)}</b><small>${esc(c.addr)}</small>${can('utang') && utang(id(c)) > 0 ? `<p class="bad"><b>Has ${peso(utang(id(c)))} utang</b></p>` : ''}<div class="inline"><button class="btn small plain" data-act="usual">Usual: ${itemText(usual(c))}</button><button class="btn small plain" data-act="unpick">Change</button></div></div>`
+      ${c ? `<div class="chosen"><b>${esc(c.name)}</b><small>${esc(c.addr)}</small>${fresh.length && !lastOrder(c.id) ? '<p>New customer. If they are buying the container, add it under New container.</p>' : ''}${can('utang') && utang(id(c)) > 0 ? `<p class="bad"><b>Has ${peso(utang(id(c)))} utang</b></p>` : ''}<div class="inline"><button class="btn small plain" data-act="usual">Usual: ${itemText(usual(c))}</button><button class="btn small plain" data-act="unpick">Change</button></div></div>`
         : `<div class="inline"><input id="who" type="search" autocomplete="off" placeholder="${d.type === 'delivery' ? 'Search suki' : 'Search suki, or leave blank'}" aria-label="Search suki" value="${esc(ui.who)}"><button class="btn plain" data-act="addsuki">Add suki</button></div><div class="picks" id="picks">${picks()}</div>`}
       ${d.type === 'delivery' ? `<h3>Rider</h3>${seg('drider', S.settings.riders, d.rider)}` : ''}</section>
       <section class="bill"><h2>Total</h2><p class="big">${peso(total(d))}</p><p>${itemText(d.items)}</p><button class="btn full" data-act="saveorder">Save order</button><p id="err" role="alert"></p></section></div>`);
@@ -257,7 +275,7 @@ const PAGES = {
   ride() {
     const me = S.who, { open, done } = stops(me), cash = riderCash(me), o = open[0], T = S.settings.tasks, tick = ticked(me), got = S.remits.filter(x => x.rider === me && isToday(x.at));
     const mine = S.payments.filter(p => p.rider === me && isToday(p.at)), sum = m => mine.reduce((n, p) => n + (!m || p.method === m ? p.amount : 0), 0), old = mine.filter(p => !done.some(d => d.id === p.order));
-    const load = open.filter(x => x.status === 'Ready').reduce((n, x) => ({ slim: n.slim + x.items.slim, round: n.round + x.items.round, gallon: n.gallon + x.items.gallon }), { slim: 0, round: 0, gallon: 0 }), loading = open.some(x => x.status === 'Ready');
+    const load = addItems(open.filter(x => x.status === 'Ready')), loading = open.some(x => x.status === 'Ready');
     const state = x => x.missed ? `<small class="bad">Nobody home at ${time(x.missed)}</small>` : `<small>${{ New: 'Station has not started it', Refilling: 'Station is refilling it', Ready: 'Ready to load', 'On delivery': 'On your vehicle' }[x.status]}</small>`;
     const auto = (ok, t) => `<li class="todo ${ok ? 'ok' : ''}"><i></i><span>${t}</span></li>`, all = open.length + done.length;
     const card = () => { const c = cust(o.cust) || {}, owe = Math.max(0, utang(o.cust)), back = itemText({ ...(c.loan || { slim: 0, round: 0 }), gallon: 0 }); return `<section class="next"><small>Next stop</small><h2>${esc(custName(o))}</h2><p>${esc(c.addr || '')}</p>
@@ -279,7 +297,7 @@ const PAGES = {
     const K = ['slim', 'round'].filter(uses), out = k => S.customers.reduce((n, c) => n + c.loan[k], 0), late = held(), h = S.customers.filter(c => loaned(c)).sort((a, b) => loaned(b) - loaned(a));
     const box = k => { const own = S.settings[k], o = out(k); return `<section class="stock">${pic(k)}<div><h2>${KIND[k]}</h2><p><b>${Math.max(0, own - o)}</b> at the station</p><p><b>${o}</b> with suki</p><div class="track"><i style="width:${own ? Math.min(100, o / own * 100) : 0}%"></i></div><small>${own ? own + ' owned' : 'Owned count is 0. Change it in Settings.'}</small></div></section>`; };
     return page(head('Containers', K.length ? `${K.reduce((n, k) => n + out(k), 0)} containers are with suki.` : 'Slim and round are both turned off in Settings.'), `<div class="two">${K.map(box).join('')}</div>
-    ${part('Kept too long', late.length, late.length ? `<ul>${late.map(c => `<li class="row wide"><p><b>${esc(c.name)}</b><small>${itemText({ ...c.loan, gallon: 0 })}, no order for ${daysAgo(lastOrder(c.id))} days</small></p><button class="btn small plain" data-act="remind" data-id="${c.id}">Remind</button><button class="btn small" data-act="returned" data-id="${c.id}">Returned</button></li>`).join('')}</ul>` : empty(`Nobody has gone ${LATE} days without an order.`))}
+    ${part('Kept too long', late.length, late.length ? `<ul>${late.map(c => `<li class="row wide"><p><b>${esc(c.name)}</b><small>${itemText({ ...c.loan, gallon: 0 })}, no order for ${daysAgo(lastOrder(c.id))} days</small></p><button class="btn small plain" data-act="remind" data-id="${c.id}">Remind</button>${S.role !== 'Owner' && askedLoan(c.id) ? '<span class="pay"><small>Waiting for owner</small></span>' : `<button class="btn small" data-act="returned" data-id="${c.id}">Returned</button>`}</li>`).join('')}</ul>` : empty(`Nobody has gone ${LATE} days without an order.`))}
     ${part('Who has our containers', h.length + ' suki', `<table><thead><tr><th>Suki</th>${K.map(k => `<th>${KIND[k]}</th>`).join('')}<th>Last order</th></tr></thead><tbody>${h.map(c => `<tr><td><button class="link" data-act="suki" data-id="${c.id}">${esc(c.name)}</button></td>${K.map(k => `<td>${c.loan[k]}</td>`).join('')}<td>${lastOrder(c.id) ? date(lastOrder(c.id)) : 'None'}</td></tr>`).join('')}</tbody></table>`)}`);
   },
   water() {
@@ -305,7 +323,7 @@ const PAGES = {
     ${part('Containers you refill', '', `<div class="uses">${['slim', 'round', 'gallon'].map(k => `<button data-act="use" data-v="${k}" role="switch" aria-checked="${!!s.uses[k]}">${pic(k)}<b>${KIND[k]}</b><span class="switch-dot"></span></button>`).join('')}</div><p class="hint">Turn off what you don’t have. It disappears from the homepage, new orders and records.</p>`)}
     ${part('What staff can do', '', `<div class="uses perms">${Object.entries(PERMS).map(([k, [t, d]]) => `<button data-act="perm" data-v="${k}" role="switch" aria-checked="${!!s.staff[k]}"><span><b>${t}</b><small>${d}</small></span><span class="switch-dot"></span></button>`).join('')}</div><p class="hint">Staff can never delete or edit a saved order. They send a request with a reason, and you approve it. Reports, Settings and passwords are for the owner only. Riders see only their own deliveries.</p>`)}
     ${smsPart()}
-    ${part('Station and prices', '', `<form id="setform" novalidate><div class="fields">${f('s-name', 'Station name', s.name, 'text')}${f('s-heading', 'Homepage heading', s.heading, 'text')}${f('s-walkin', '5-gallon refill, walk-in (₱)', s.walkin)}${f('s-delivery', '5-gallon refill, delivered (₱)', s.delivery)}${f('s-gallon', '1-gallon bottle (₱)', s.gallon)}${f('s-target', 'Daily target (containers)', s.target)}${f('s-slim', 'Slim containers owned', s.slim)}${f('s-round', 'Round containers owned', s.round)}${f('s-email', 'Owner email for alerts', s.email || '', 'email')}${f('s-riders', 'Riders, separated by commas', s.riders.join(', '), 'text')}</div><label for="s-tasks">Rider daily to-do list, one on each line</label><textarea id="s-tasks" rows="4" maxlength="400">${esc(s.tasks.join('\n'))}</textarea><p class="hint">0 is fine in any number box. An empty box is saved as 0.</p><button class="btn full-s">Save settings</button></form>`)}
+    ${part('Station and prices', '', `<form id="setform" novalidate><div class="fields">${f('s-name', 'Station name', s.name, 'text')}${f('s-heading', 'Homepage heading', s.heading, 'text')}${f('s-walkin', '5-gallon refill, walk-in (₱)', s.walkin)}${f('s-delivery', '5-gallon refill, delivered (₱)', s.delivery)}${f('s-gallon', '1-gallon bottle (₱)', s.gallon)}${f('s-fresh', 'New container, first buy (₱)', s.fresh)}${f('s-target', 'Daily target (containers)', s.target)}${f('s-slim', 'Slim containers owned', s.slim)}${f('s-round', 'Round containers owned', s.round)}${f('s-email', 'Owner email for alerts', s.email || '', 'email')}${f('s-riders', 'Riders, separated by commas', s.riders.join(', '), 'text')}</div><label for="s-tasks">Rider daily to-do list, one on each line</label><textarea id="s-tasks" rows="4" maxlength="400">${esc(s.tasks.join('\n'))}</textarea><p class="hint">0 is fine in any number box. A new container price of 0 hides New container from orders. An empty box is saved as 0.</p><button class="btn full-s">Save settings</button></form>`)}
     ${part('Passwords', '', `<form id="passform"><div class="fields three">${['Owner', 'Staff', 'Rider'].map(x => `<div><label for="pw-${x}">${x} password</label><input id="pw-${x}" type="password" autocomplete="new-password" maxlength="40" placeholder="Leave empty to keep"></div>`).join('')}</div><p class="hint">These guard the demo on this device only. Don’t use a password you use elsewhere.</p><button class="btn full-s">Save passwords</button><p id="perr" role="alert"></p></form>`)}
     ${part('Your data', '', `<p class="gap">Clear the sample customers and orders to start with your own. Your settings stay.</p><div class="inline"><button class="btn plain" data-act="askclear">Clear sample data</button><button class="btn plain" data-act="reset">Bring back sample data</button></div>`)}`);
   }
@@ -323,13 +341,13 @@ function period() {
 }
 const periodPicker = () => { const p = period(), today = dayKey(Date.now()); return `<div class="period">${seg('range', PERIODS, ui.range.mode)}${ui.range.mode === 'Custom' ? `<div class="inline"><div><label for="p-from">From</label><input type="date" id="p-from" max="${today}" value="${p.from}"></div><div><label for="p-to">To</label><input type="date" id="p-to" max="${today}" value="${p.to}"></div></div>` : ''}</div>`; };
 function figures() {
-  const p = period(), pays = S.payments.filter(x => p.has(x.at)).sort((a, b) => a.at - b.at), orders = S.orders.filter(o => o.status === 'Completed' && p.has(o.done)).sort((a, b) => a.done - b.done), logs = S.logs.filter(l => p.has(l.at)), K = ['slim', 'round', 'gallon'].filter(k => uses(k) || orders.some(o => o.items[k]) || logs.some(l => l.kind === k));
+  const p = period(), pays = S.payments.filter(x => p.has(x.at)).sort((a, b) => a.at - b.at), orders = S.orders.filter(o => o.status === 'Completed' && p.has(o.done)).sort((a, b) => a.done - b.done), logs = S.logs.filter(l => p.has(l.at)), K = ALL.filter(k => (REFILL.includes(k) && uses(k)) || orders.some(o => o.items[k]) || logs.some(l => l.kind === k));
   const add = (l, f) => l.reduce((n, x) => n + f(x), 0), group = {};
-  const day = k => group[k] || (group[k] = { money: 0, slim: 0, round: 0, gallon: 0 });
-  pays.forEach(x => { day(dayKey(x.at)).money += x.amount; }); orders.forEach(o => K.forEach(k => { day(dayKey(o.done))[k] += o.items[k]; })); logs.forEach(l => { day(dayKey(l.at))[l.kind] += l.qty; });
-  return { ...p, pays, orders, logs, K, day: k => group[k] || { money: 0, slim: 0, round: 0, gallon: 0 }, total: add(pays, x => x.amount), sold: Object.fromEntries(K.map(k => [k, add(orders, o => o.items[k]) + add(logs, l => l.kind === k ? l.qty : 0)])),
+  const day = k => group[k] || (group[k] = { money: 0, ...noItems() });
+  pays.forEach(x => { day(dayKey(x.at)).money += x.amount; }); orders.forEach(o => K.forEach(k => { day(dayKey(o.done))[k] += o.items[k] || 0; })); logs.forEach(l => { day(dayKey(l.at))[l.kind] += l.qty; });
+  return { ...p, pays, orders, logs, K, day: k => group[k] || { money: 0, ...noItems() }, total: add(pays, x => x.amount), sold: Object.fromEntries(K.map(k => [k, add(orders, o => o.items[k] || 0) + add(logs, l => l.kind === k ? l.qty : 0)])),
     unpaid: add(orders, o => Math.max(0, o.total - paidOn(o))), methods: [...new Set([...METHODS(), ...pays.map(x => x.method)])].map(m => [m, add(pays, x => x.method === m ? x.amount : 0)]),
-    top: S.customers.map(c => { const l = orders.filter(o => o.cust === c.id); return { name: c.name, orders: l.length, pcs: add(l, qty), money: add(l, o => o.total) }; }).filter(x => x.orders).sort((a, b) => b.money - a.money),
+    top: everyone().map(c => { const l = orders.filter(o => o.cust === c.id); return { name: c.name, orders: l.length, pcs: add(l, o => pieces(o.items)), money: add(l, o => o.total) }; }).filter(x => x.orders).sort((a, b) => b.money - a.money),
     riders: [...new Set([...S.settings.riders, ...orders.map(o => o.rider).filter(Boolean)])].map(r => { const got = S.remits.filter(x => x.rider === r && p.has(x.at)); return { name: r, stops: orders.filter(o => o.rider === r).length, cash: add(pays, x => x.rider === r && x.method === 'Cash' ? x.amount : 0), remitted: add(got, x => x.amount), short: add(got, x => x.expected - x.amount) }; }) };
 }
 /* One bar for each hour, day, week or month, whichever fits the period. */
@@ -363,7 +381,7 @@ function excelFile(f) {
     { name: 'Summary', widths: [32, 20], rows: [B([S.settings.name]), [f.text], [], [{ bold: 'Collected' }, { money: f.total }], ...f.methods.map(([m, v]) => [m, { money: v }]), [], ...f.K.map(k => [KIND[k] + ' sold (pcs)', f.sold[k]]), ['Deliveries', f.orders.filter(o => o.type === 'delivery').length], ['Walk-ins', f.orders.filter(o => o.type === 'walkin').length], ['Still unpaid', { money: f.unpaid }]] },
     { name: 'Day by day', widths: [16, ...f.K.map(() => 12), 14], rows: [B(['Day', ...f.K.map(k => KIND[k]), 'Collected']), ...f.days.map(d => [{ day: atNoon(d) }, ...f.K.map(k => f.day(d)[k]), { money: f.day(d).money }])] },
     { name: 'Payments', widths: [24, 12, 32, 16, 12, 14], rows: [B(['Received', 'Order', 'Customer', 'Payment', 'Amount', 'Received by']), ...f.pays.map(p => { const o = S.orders.find(x => x.id === p.order); return [{ time: p.at }, o ? o.no : p.log ? 'Typed' : 'Old utang', o ? custName(o) : p.cust ? (cust(p.cust) || {}).name || 'Removed suki' : 'Walk-in', p.method, { money: p.amount }, p.by || p.rider || 'Staff']; })] },
-    { name: 'Orders', widths: [24, 10, 32, 12, 12, 8, 8, 10, 12, 12], rows: [B(['Completed', 'Order', 'Customer', 'Type', 'Rider', 'Slim', 'Round', '1 gallon', 'Total', 'Unpaid']), ...f.orders.map(o => [{ time: o.done }, o.no, custName(o), o.type === 'delivery' ? 'Delivery' : 'Walk-in', o.rider || '', o.items.slim, o.items.round, o.items.gallon, { money: o.total }, { money: Math.max(0, o.total - paidOn(o)) }])] },
+    { name: 'Orders', widths: [24, 10, 32, 12, 12, 8, 8, 10, 10, 11, 12, 12], rows: [B(['Completed', 'Order', 'Customer', 'Type', 'Rider', ...ALL.map(k => KIND[k]), 'Total', 'Unpaid']), ...f.orders.map(o => [{ time: o.done }, o.no, custName(o), o.type === 'delivery' ? 'Delivery' : 'Walk-in', o.rider || '', ...ALL.map(k => o.items[k] || 0), { money: o.total }, { money: Math.max(0, o.total - paidOn(o)) }])] },
     { name: 'Top suki', widths: [8, 32, 10, 10, 12], rows: [B(['Rank', 'Suki', 'Orders', 'Pcs', 'Total']), ...f.top.map((x, i) => [i + 1, x.name, x.orders, x.pcs, { money: x.money }])] },
     { name: 'Riders', widths: [18, 12, 16, 14, 12], rows: [B(['Rider', 'Delivered', 'Cash collected', 'Remitted', 'Short']), ...f.riders.map(r => [r.name, r.stops, { money: r.cash }, { money: r.remitted }, { money: Math.max(0, r.short) }])] }
   ]);
@@ -387,8 +405,22 @@ function picks() {
   const q = ui.who.trim().toLowerCase(), d = due(), l = S.customers.filter(c => !q || (c.name + ' ' + c.addr).toLowerCase().includes(q)).sort((a, b) => d.includes(b) - d.includes(a)).slice(0, 6);
   return l.length ? l.map(c => `<button data-act="pick" data-id="${c.id}"><b>${esc(c.name)}</b><small>${d.includes(c) ? 'Due today' : 'Usual: ' + itemText(usual(c))}</small></button>`).join('') : empty('No suki found. Tap Add suki.');
 }
-const blank = () => ({ type: 'walkin', cust: null, items: { slim: 0, round: 0, gallon: 0 }, rider: S.settings.riders[0] });
-const total = d => (d.items.slim + d.items.round) * (d.type === 'delivery' ? S.settings.delivery : S.settings.walkin) + d.items.gallon * S.settings.gallon;
+const blank = () => ({ type: 'walkin', cust: null, items: noItems(), rider: S.settings.riders[0] });
+const priceNow = type => ({ each: type === 'delivery' ? S.settings.delivery : S.settings.walkin, gallon: S.settings.gallon, fresh: S.settings.fresh });
+const unitPrice = (k, p) => FRESH.includes(k) ? p.fresh : k === 'gallon' ? p.gallon : p.each;
+const cost = (items, p) => ALL.reduce((n, k) => n + (items[k] || 0) * unitPrice(k, p), 0);
+const total = d => cost(d.items, priceNow(d.type));
+/* Each order keeps the prices it was made with, so a later price change never touches it.
+   Orders saved before prices were kept get theirs worked out from their total. */
+function priceOf(o) {
+  if (o.prices) return o.prices;
+  const p = priceNow(o.type), n = qty(o), g = o.items.gallon;
+  if (cost(o.items, p) === o.total || !(n || g)) return p;
+  if (!n) return { ...p, gallon: o.total / g };
+  const each = (o.total - g * p.gallon) / n;
+  return each >= 0 ? { ...p, each } : { ...p, each: o.total / (n + g), gallon: o.total / (n + g) };
+}
+const priceText = o => { const p = priceOf(o); return [qty(o) && `${peso(p.each)} per refill`, o.items.gallon && `${peso(p.gallon)} per 1-gallon`, (o.items.nslim || o.items.nround) && `${peso(p.fresh)} per new container`].filter(Boolean).join(', '); };
 function orderList() {
   const q = ui.q.trim().toLowerCase().replace('#', '');
   const l = S.orders.filter(o => (!q || custName(o).toLowerCase().includes(q) || String(o.no).includes(q)) && (ui.filter === 'All' || (ui.filter === 'Active' ? active().includes(o) : ui.filter === 'Completed' ? o.status === 'Completed' : o.status === 'Completed' && paidOn(o) < o.total))).sort((a, b) => ui.filter === 'Active' ? a.at - b.at : b.at - a.at);
@@ -435,8 +467,8 @@ function splash() {
   splashTimer = setTimeout(() => el.className = '', 1700);
 }
 const blankLog = () => ({ date: dayKey(Date.now()), method: 'Cash', q: {}, amt: {} });
-const priceOf = k => k === 'gallon' ? S.settings.gallon : S.settings.walkin;
-const logAmt = k => ui.log.amt[k] ?? (Number(ui.log.q[k]) ? Number(ui.log.q[k]) * priceOf(k) : '');
+const kindPrice = k => unitPrice(k, priceNow('walkin'));
+const logAmt = k => ui.log.amt[k] ?? (Number(ui.log.q[k]) ? Number(ui.log.q[k]) * kindPrice(k) : '');
 const logSum = () => { const K = KINDS(); return `${plural(K.reduce((n, k) => n + (Number(ui.log.q[k]) || 0), 0), 'container')}, <b>${peso(K.reduce((n, k) => n + (Number(logAmt(k)) || 0), 0))}</b>`; };
 const whole = v => Math.min(999999, Math.max(0, Math.round(Number(v) || 0)));
 const setPay = l => { S.payments = S.payments.filter(p => p.log !== l.id); if (l.amount) S.payments.push({ id: 'p' + l.id, log: l.id, order: null, cust: null, amount: l.amount, method: l.method, at: l.at, rider: null, by: actor() }); };
@@ -463,7 +495,7 @@ function go(p) { ui.page = p; ui.q = ''; closeModal(); render(); scrollTo(0, 0);
 let opener;
 function modal(html) { $('#toast').className = ''; opener = document.activeElement; $('#modal').innerHTML = `<div class="shade" data-act="shade"><div class="sheet" role="dialog" aria-modal="true"><button class="x" data-act="close" aria-label="Close">×</button>${html}<p id="merr" role="alert"></p></div></div>`; $('#modal .x').focus(); }
 function closeModal() { if ($('#modal').innerHTML) { $('#modal').innerHTML = ''; if (opener && opener.isConnected) opener.focus(); } }
-const fail = m => { ($('#merr') || $('#err')).textContent = m; };
+const fail = m => { const e = $('#merr') || $('#err'); if (e) e.textContent = m; else toast(m); };
 
 const oldUtang = o => o.cust && (S.role === 'Rider' || can('utang')) ? Math.max(0, utang(o.cust)) : 0;
 function completeSheet() {
@@ -474,15 +506,21 @@ function completeSheet() {
 }
 function sukiSheet(c) {
   const f = (id, l, v, t = 'number', x = '') => `<div><label for="${id}">${l}</label><input id="${id}" type="${t}" ${t === 'number' ? 'min="0" inputmode="numeric"' : 'maxlength="90"'} value="${esc(v)}" ${x}></div>`, K = ['slim', 'round'].filter(uses);
-  modal(`<h2>${c ? 'Edit suki' : 'Add suki'}</h2><form id="sukiform" data-id="${c ? c.id : ''}">${f('n-name', 'Name', c ? c.name : '', 'text', 'required')}${f('n-phone', 'Mobile number', c ? c.phone : '', 'tel')}${f('n-addr', 'Address', c ? c.addr : '', 'text')}<div class="fields">${K.map(k => f('u-' + k, 'Usual ' + k, c ? c.usual[k] : k === K[0] ? 1 : 0)).join('')}${K.map(k => f('b-' + k, KIND[k] + ' borrowed', c ? c.loan[k] : 0)).join('')}${f('n-every', 'Orders every (days)', c ? c.every : 5)}${can('utang') && (!c || can('edit')) ? f('n-debt', 'Old utang (₱)', c ? c.debt || 0 : 0) : ''}</div><button class="btn full">Save suki</button>${c && can('edit') ? `<button type="button" class="btn plain full" data-act="delsuki" data-id="${c.id}">Remove suki</button>` : ''}</form>`);
+  modal(`<h2>${c ? 'Edit suki' : 'Add suki'}</h2><form id="sukiform" data-id="${c ? c.id : ''}">${f('n-name', 'Name', c ? c.name : '', 'text', 'required')}${f('n-phone', 'Mobile number', c ? c.phone : '', 'tel')}${f('n-addr', 'Address', c ? c.addr : '', 'text')}<div class="fields">${K.map(k => f('u-' + k, 'Usual ' + k, c ? c.usual[k] : k === K[0] ? 1 : 0)).join('')}${S.role === 'Owner' ? K.map(k => f('b-' + k, KIND[k] + ' borrowed', c ? c.loan[k] : 0)).join('') : ''}${f('n-every', 'Orders every (days)', c ? c.every : 5)}${can('utang') && (!c || can('edit')) ? f('n-debt', 'Old utang (₱)', c ? c.debt || 0 : 0) : ''}</div>${S.role === 'Owner' ? '' : `<p class="hint">${c ? 'Borrowed containers need the owner’s approval. Use Change borrowed containers on their page.' : 'If they already have our containers, save first, then open them and ask the owner to add the count.'}</p>`}<button class="btn full">Save suki</button>${c && can('edit') ? `<button type="button" class="btn plain full" data-act="delsuki" data-id="${c.id}">Remove suki</button>` : ''}</form>`);
 }
 const message = c => { const l = daysAgo(lastOrder(c.id)), owe = can('utang') ? utang(c.id) : 0; return owe > 0 && !held().includes(c) && !due().includes(c)
   ? `Hi po! Si ${S.settings.name} po ito. Paalala lang po, may balance pa po kayong ${peso(owe)}. Pwede po sa cash o GCash. Salamat po!` : held().includes(c)
   ? `Hi po! Si ${S.settings.name} po ito. May ${plural(loaned(c), 'container')} pa po kami sa inyo. Pa-refill na po ba tayo, o pwede naming balikan ang containers? Salamat po!`
   : `Hi po! Si ${S.settings.name} po ito. ${l} days na po mula sa huling order ninyo (${itemText(usual(c))}). Magpapa-deliver po ba kayo ulit today? Salamat po!`; };
 
-const counts = items => `<div class="fields three">${['slim', 'round', 'gallon'].filter(k => uses(k) || items[k]).map(k => `<div><label for="o-${k}">${KIND[k]}</label><input id="o-${k}" type="number" min="0" max="999" inputmode="numeric" value="${items[k]}"></div>`).join('')}</div>`;
-const readCounts = old => Object.fromEntries(['slim', 'round', 'gallon'].map(k => [k, $('#o-' + k) ? Math.min(999, whole($('#o-' + k).value)) : old[k]]));
+const counts = items => `<div class="fields three">${ALL.filter(k => uses(k) || items[k]).map(k => `<div><label for="o-${k}">${KIND[k]}</label><input id="o-${k}" type="number" min="0" max="999" inputmode="numeric" value="${items[k] || 0}"></div>`).join('')}</div>`;
+const readCounts = old => Object.fromEntries(ALL.map(k => [k, $('#o-' + k) ? Math.min(999, whole($('#o-' + k).value)) : old[k] || 0]));
+/* Staff write what the count should be, and the owner approves it. */
+function loanSheet(id, loan) {
+  const c = cust(id), K = ['slim', 'round'].filter(k => uses(k) || c.loan[k]);
+  modal(`<h2>Borrowed containers</h2><p>${esc(c.name)} has ${loanText(c.loan)} now. The owner approves the change first.</p><form id="loanform" data-id="${id}"><h3>Correct count</h3><div class="fields">${K.map(k => `<div><label for="l-${k}">${KIND[k]}</label><input id="l-${k}" type="number" min="0" max="999" inputmode="numeric" value="${loan[k]}"></div>`).join('')}</div>
+  <label for="l-why">Reason</label><select id="l-why"><option value="">Choose a reason</option>${CONFIG.containerReasons.map(r => `<option>${esc(r)}</option>`).join('')}</select><label for="l-note">Note for the owner</label><input id="l-note" maxlength="120" placeholder="Optional"><button class="btn full">Send request</button></form>`);
+}
 function askSheet() {
   const a = ui.ask, o = S.orders.find(x => x.id === a.id);
   modal(`<h2>Ask the owner about #${o.no}</h2><p>${esc(custName(o))}, ${itemText(o.items)}, ${peso(o.total)}</p><form id="askform"><span class="label">What should happen?</span>${seg('askkind', ['Edit', 'Delete'], a.kind)}${a.kind === 'Edit' ? `<h3>Correct count</h3>${counts(a.items)}` : ''}
@@ -498,16 +536,18 @@ function removeOrder(o) {
   const c = cust(o.cust);
   if (c && o.status === 'Completed') for (const k of ['slim', 'round']) c.loan[k] = Math.max(0, c.loan[k] - o.items[k] + ((o.back || {})[k] || 0));
   S.payments.filter(p => p.order === o.id).forEach(p => fixPay(p, 0));
-  S.orders = S.orders.filter(x => x !== o); S.reqs = S.reqs.filter(q => q.order !== o.id || q.status !== 'Waiting');
+  S.orders = S.orders.filter(x => x !== o); S.reqs = S.reqs.filter(q => q.order !== o.id || q.status !== 'Waiting'); bringBack(c);
 }
 function setItems(o, items) {
-  mark(o, `Changed from ${itemText(o.items)}`);
+  if (sameItems(items, o.items)) return;
+  mark(o, `Changed from ${itemText(o.items)}`); o.prices = priceOf(o);
   const paid = paidOn(o), full = o.status === 'Completed' && paid >= o.total, c = cust(o.cust);
   if (c && o.status === 'Completed') for (const k of ['slim', 'round']) c.loan[k] = Math.max(0, c.loan[k] + items[k] - o.items[k]);
-  o.items = { ...items }; o.total = total(o);
+  o.items = { ...items }; o.total = Math.round(cost(items, o.prices));
   // A fully paid order stays fully paid. A part payment stays as it was, up to the new total.
   let left = full ? o.total : Math.min(paid, o.total); const l = S.payments.filter(p => p.order === o.id);
   l.forEach((p, i) => { const x = i === l.length - 1 ? left : Math.min(p.amount, left); left -= x; fixPay(p, x); });
+  bringBack(c);
 }
 
 /* Pays off the oldest unpaid orders first, then any older balance. */
@@ -528,7 +568,7 @@ const ACT = {
   gorider(v) { ui.rider = v; go('deliveries'); }, showutang() { ui.sukiFilter = 'With utang'; go('suki'); }, showfollow() { ui.sukiFilter = 'Follow up'; go('suki'); }, showdue() { ui.sukiFilter = 'Due for refill'; go('suki'); },
   look(v) { change(v + ' look on', () => { S.settings.look = v; const c = CONFIG.looks[v]; if (c) [S.settings.c1, S.settings.c2] = c; }); },
   color1(v) { change('First color changed', () => { S.settings.c1 = v; }); }, color2(v) { change('Second color changed', () => { S.settings.c2 = v; }); },
-  use(v) { const on = !uses(v); if (!on && KINDS().length === 1) return toast('Keep at least one container on'); change(`${KIND[v]} turned ${on ? 'on' : 'off'}`, () => { S.settings.uses[v] = on; }); },
+  use(v) { const on = !uses(v); if (!on && REFILL.filter(uses).length === 1) return toast('Keep at least one container on'); change(`${KIND[v]} turned ${on ? 'on' : 'off'}`, () => { S.settings.uses[v] = on; }); },
   perm(v) { const on = !S.settings.staff[v]; change(`Staff: ${PERMS[v][0].toLowerCase()} turned ${on ? 'on' : 'off'}`, () => { S.settings.staff = { ...S.settings.staff, [v]: on }; }); },
   sms() { const m = S.settings.sms, on = !m.on; change(on ? 'SMS alerts selected' : 'SMS request removed', () => { S.settings.sms = { ...m, on, phone: on ? m.phone : '' }; }); },
   smskind(v) { const m = S.settings.sms; change(`${SMS[v][0]}: text ${m.kinds[v] ? 'off' : 'on'}`, () => { S.settings.sms = { ...m, kinds: { ...m.kinds, [v]: !m.kinds[v] } }; }); },
@@ -542,7 +582,7 @@ const ACT = {
   editlog(v, id) { const l = S.logs.find(x => x.id === id); modal(`<h2>${KIND[l.kind]}, ${date(l.at)}</h2><form id="logedit" data-id="${id}"><label for="e-q">Pieces</label><input id="e-q" type="number" min="0" inputmode="numeric" value="${l.qty}"><label for="e-a">Amount (₱)</label><input id="e-a" type="number" min="0" inputmode="numeric" value="${l.amount}"><label for="e-m">Paid by</label><select id="e-m">${METHODS().map(m => `<option ${m === l.method ? 'selected' : ''}>${m}</option>`).join('')}</select><button class="btn full">Save</button><button type="button" class="btn plain full" data-act="dellog" data-id="${id}">Delete record</button></form>`); },
   dellog(v, id) { change('Record deleted', () => { S.logs = S.logs.filter(l => l.id !== id); S.payments = S.payments.filter(p => p.log !== id); }); },
   askclear() { modal(`<h2>Clear sample data?</h2><p class="gap">This removes every customer, order, payment, test and record on this device, including ones you added.</p><button class="btn full" data-act="clear">Clear it</button>`); },
-  clear() { change('Ready for your own records', () => { S.customers = []; S.orders = []; S.payments = []; S.remits = []; S.tests = []; S.logs = []; S.acts = []; S.todo = {}; S.turnin = {}; S.reqs = []; }); },
+  clear() { change('Ready for your own records', () => { S.customers = []; S.gone = []; S.orders = []; S.payments = []; S.remits = []; S.tests = []; S.logs = []; S.acts = []; S.todo = {}; S.turnin = {}; S.reqs = []; }); },
   complete(v, id) { const o = S.orders.find(x => x.id === id); ui.pay = { id, back: { slim: o.items.slim, round: o.items.round }, method: 'Cash', paid: o.total }; completeSheet(); },
   pick(v, id) { ui.draft.cust = id; ui.who = ''; render(); }, unpick() { ui.draft.cust = null; render(); $('#who').focus(); },
   more() { modal(`<h2>More</h2><div class="morelist">${NAV.filter(n => ALLOW[S.role].includes(n[0]) && !['home', 'orders', 'record'].includes(n[0])).map(n => `<button data-act="go" data-v="${n[0]}">${icon(n[0])}${n[1]}</button>`).join('')}</div>${S.role === 'Staff' ? '<p class="hint">Reports and Settings are for the owner only.</p>' : ''}`); },
@@ -550,14 +590,14 @@ const ACT = {
   filter(v) { ui.filter = v; render(); }, sfilter(v) { ui.sukiFilter = v; render(); }, rider(v) { ui.rider = v; render(); }, range(v) { const p = period(); ui.range = v === 'Custom' ? { mode: v, from: p.from, to: p.to } : { mode: v }; render(); }, people(v) { ui.people = v; render(); }, side(v) { ui.side = v; const y = scrollY; render(); scrollTo(0, y); },
   xlsx() { const f = figures(); give(fileName(f, 'xlsx'), excelFile(f)); }, pdf() { const f = figures(); give(fileName(f, 'pdf'), pdfFile(f)); },
   type(v) { ui.draft.type = v === 'Delivery' ? 'delivery' : 'walkin'; render(); }, drider(v) { ui.draft.rider = v; render(); },
-  usual() { ui.draft.items = { ...usual(cust(ui.draft.cust)), gallon: ui.draft.items.gallon }; render(); },
+  usual() { ui.draft.items = { ...usual(cust(ui.draft.cust)), gallon: ui.draft.items.gallon, nslim: ui.draft.items.nslim, nround: ui.draft.items.nround }; render(); },
   inc(v, id, k) { bump(k, 1); }, dec(v, id, k) { bump(k, -1); },
   reorder(v, id) { ui.draft = { ...blank(), type: 'delivery', cust: id, items: usual(cust(id)) }; go('new'); },
   saveorder() {
     const d = ui.draft;
-    if (!qty(d) && !d.items.gallon) return fail('Add at least one container.');
+    if (!pieces(d.items)) return fail('Add at least one container.');
     if (d.type === 'delivery' && !d.cust) return fail('Choose a suki for the delivery.');
-    change(`#${S.seq + 1} created: ${custName(d)}, ${itemText(d.items)}`, () => { const no = ++S.seq; S.orders.push({ log: [{ s: 'New', at: Date.now(), who: actor() }], id: 'o' + no, no, cust: d.cust, type: d.type, items: { ...d.items }, total: total(d), at: Date.now(), done: null, status: 'New', rider: d.type === 'delivery' ? d.rider : null, back: null }); ui.draft = null; ui.page = 'orders'; ui.filter = 'Active'; ui.q = ''; });
+    change(`#${S.seq + 1} created: ${custName(d)}, ${itemText(d.items)}`, () => { const no = ++S.seq; S.orders.push({ log: [{ s: 'New', at: Date.now(), who: actor() }], id: 'o' + no, no, cust: d.cust, type: d.type, items: { ...d.items }, prices: priceNow(d.type), total: total(d), at: Date.now(), done: null, status: 'New', rider: d.type === 'delivery' ? d.rider : null, back: null }); ui.draft = null; ui.page = 'orders'; ui.filter = 'Active'; ui.q = ''; });
     history.replaceState(null, '', '#orders'); scrollTo(0, 0);
   },
   next(v, id) {
@@ -590,32 +630,34 @@ const ACT = {
   order(v, id) {
     const o = S.orders.find(x => x.id === id), st = STEPS[o.type], at = st.indexOf(o.status), pay = S.payments.filter(p => p.order === id);
     modal(`<h2>Order #${o.no}</h2><p>${esc(custName(o))}, ${o.type === 'delivery' ? 'delivery' : 'walk-in'}, ${date(o.at)} ${time(o.at)}</p>${o.status === 'Cancelled' ? '<p><b>Cancelled</b></p>' : `<ol class="trail">${st.map((x, i) => { const l = o.log ? o.log.filter(q => q.s === x).at(-1) : x === 'New' ? { at: o.at } : x === 'Completed' && o.done ? { at: o.done, who: o.rider || 'Staff' } : null; return `<li class="${i <= at ? 'on' : ''}"><i>${i + 1}</i><b>${x}</b><small>${i <= at && l ? (l.who ? esc(l.who) + ', ' : '') + when(l.at) : ''}</small></li>`; }).join('')}</ol>`}${(o.log || []).filter(q => !st.includes(q.s)).map(q => `<p><small>${esc(q.s)}, by ${esc(q.who)}, ${when(q.at)}</small></p>`).join('')}
-    <p>${itemText(o.items)}</p><p class="big">${peso(o.total)}</p><p>${o.status === 'Cancelled' ? 'No payment needed' : pay.length ? 'Paid ' + peso(paidOn(o)) + ' by ' + [...new Set(pay.map(p => p.method))].join(', ') : o.status === 'Completed' ? '<b class="bad">Unpaid, on utang</b>' : 'Not paid yet'}</p>
+    <p>${itemText(o.items)}<br><small>${priceText(o)}</small></p>${o.status === 'Completed' && o.cust && qty(o) && o.back ? `<p><small>Empties returned: ${loanText(o.back)}</small></p>` : ''}<p class="big">${peso(o.total)}</p><p>${o.status === 'Cancelled' ? 'No payment needed' : pay.length ? 'Paid ' + peso(paidOn(o)) + ' by ' + [...new Set(pay.map(p => p.method))].join(', ') : o.status === 'Completed' ? '<b class="bad">Unpaid, on utang</b>' : 'Not paid yet'}</p>
     ${nextLabel(o) ? `<button class="btn full" data-act="next" data-id="${id}">${nextLabel(o)}</button>${/^Complete$/.test(nextLabel(o)) ? '' : `<button class="btn plain full" data-act="complete" data-id="${id}">Complete now</button>`}` : ''}
     ${S.role === 'Owner' ? `<div class="inline"><button class="btn plain" data-act="editorder" data-id="${id}">Edit</button>${nextLabel(o) ? `<button class="btn plain" data-act="cancel" data-id="${id}">Cancel order</button>` : ''}<button class="btn plain" data-act="askdelete" data-id="${id}">Delete</button></div>`
       : asked(o) ? `<p class="gap"><b>You asked the owner to ${asked(o).kind.toLowerCase()} this. Waiting for approval.</b></p><button class="btn plain full" data-act="takeback" data-id="${asked(o).id}">Take back request</button>` : `<button class="btn plain full" data-act="ask" data-id="${id}">Ask owner to edit or delete</button>`}`);
   },
-  editorder(v, id) { const o = S.orders.find(x => x.id === id); modal(`<h2>Edit order #${o.no}</h2><form id="orderedit" data-id="${id}">${counts(o.items)}${o.type === 'delivery' && active().includes(o) ? `<label for="o-rider">Rider</label><select id="o-rider">${S.settings.riders.map(r => `<option ${r === o.rider ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>` : ''}<p class="hint">The total, payment and borrowed containers follow the new count.</p><button class="btn full">Save order</button></form>`); },
+  editorder(v, id) { const o = S.orders.find(x => x.id === id); modal(`<h2>Edit order #${o.no}</h2><form id="orderedit" data-id="${id}">${counts(o.items)}${o.type === 'delivery' && active().includes(o) ? `<label for="o-rider">Rider</label><select id="o-rider">${S.settings.riders.map(r => `<option ${r === o.rider ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>` : ''}<p class="hint">This order keeps its own price, ${priceText(o)}. The total, payment and borrowed containers follow the new count.</p><button class="btn full">Save order</button></form>`); },
   askdelete(v, id) { const o = S.orders.find(x => x.id === id); modal(`<h2>Delete order #${o.no}?</h2><p class="gap">${esc(custName(o))}, ${itemText(o.items)}, ${peso(o.total)}. Its payment is removed from the totals too.</p><button class="btn full" data-act="delorder" data-id="${id}">Delete order</button>`); },
   delorder(v, id) { const o = S.orders.find(x => x.id === id); change(`#${o.no} deleted`, () => removeOrder(o)); },
   ask(v, id) { ui.ask = { id, kind: 'Edit', reason: '', note: '', items: { ...S.orders.find(x => x.id === id).items } }; askSheet(); },
   askkind(v) { ui.ask.kind = v; askSheet(); }, askwhy(v) { ui.ask.reason = v; askSheet(); },
   takeback(v, id) { change('Request taken back', () => { S.reqs = S.reqs.filter(q => q.id !== id); }); },
   approve(v, id) {
-    const q = S.reqs.find(x => x.id === id), o = S.orders.find(x => x.id === q.order);
+    const q = S.reqs.find(x => x.id === id), o = S.orders.find(x => x.id === q.order), c = q.cust && cust(q.cust);
+    if (q.status !== 'Waiting') return;
+    if (q.cust) return change(`Approved, ${reqName(q)} now has ${loanText(loanAfter(q))} borrowed`, () => { if (c) c.loan = loanAfter(q); q.status = 'Approved'; q.done = Date.now(); });
     change(q.kind === 'Delete' ? `Approved, #${q.no} deleted` : `Approved, #${q.no} changed`, () => { q.status = 'Approved'; q.done = Date.now(); if (o) { if (q.kind === 'Delete') removeOrder(o); else setItems(o, q.items); } });
   },
-  decline(v, id) { const q = S.reqs.find(x => x.id === id); change(`Declined, #${q.no} stays the same`, () => { q.status = 'Declined'; q.done = Date.now(); }); },
+  decline(v, id) { const q = S.reqs.find(x => x.id === id); change(`Declined, ${reqName(q)} stays the same`, () => { q.status = 'Declined'; q.done = Date.now(); }); },
   email(v, id) {
     const q = S.reqs.find(x => x.id === id), o = S.orders.find(x => x.id === q.order);
-    modal(`<h2>Email the owner gets</h2><div class="mail"><p><small>To</small>${esc(S.settings.email || 'your email in Settings')}</p><p><small>Subject</small><b>Staff asked to ${q.kind.toLowerCase()} order #${q.no}</b></p><div><p>Hi! Staff at ${esc(S.settings.name)} asked for a change.</p><p>Order #${q.no}, ${esc(custName(o))}, ${itemText(o.items)}, ${peso(o.total)}</p><p><b>Request:</b> ${reqText(q)}<br><b>Reason:</b> ${esc(q.reason)}${q.note ? '<br><b>Note:</b> ' + esc(q.note) : ''}</p><p>Open the system to approve or decline.</p></div></div><p class="hint">Preview only. This demo does not send email.</p>`);
+    modal(`<h2>Email the owner gets</h2><div class="mail"><p><small>To</small>${esc(S.settings.email || 'your email in Settings')}</p><p><small>Subject</small><b>${q.cust ? `Staff asked to change containers of ${esc(reqName(q))}` : `Staff asked to ${q.kind.toLowerCase()} order #${q.no}`}</b></p><div><p>Hi! Staff at ${esc(S.settings.name)} asked for a change.</p><p>${q.cust ? `${esc(reqName(q))}, ${loanText((cust(q.cust) || { loan: q.from }).loan)} borrowed now` : `Order #${q.no}, ${esc(custName(o))}, ${itemText(o.items)}, ${peso(o.total)}`}</p><p><b>Request:</b> ${reqText(q)}<br><b>Reason:</b> ${esc(q.reason)}${q.note ? '<br><b>Note:</b> ' + esc(q.note) : ''}</p><p>Open the system to approve or decline.</p></div></div><p class="hint">Preview only. This demo does not send email.</p>`);
   },
   cancel(v, id) { const o = S.orders.find(x => x.id === id); change(`#${o.no} cancelled`, () => { o.status = 'Cancelled'; mark(o, 'Cancelled'); }); },
   suki(v, id) {
     const c = cust(id), u = utang(id), l = S.orders.filter(o => o.cust === id).sort((a, b) => b.at - a.at).slice(0, 5);
     modal(`<h2>${esc(c.name)}</h2><p>${esc(c.addr)}<br>${esc(c.phone)}</p><dl class="facts">${can('utang') ? `<div><dt>Utang</dt><dd class="${u > 0 ? 'bad' : ''}">${peso(Math.max(0, u))}</dd></div>` : ''}<div><dt>Slim borrowed</dt><dd>${c.loan.slim}</dd></div><div><dt>Round borrowed</dt><dd>${c.loan.round}</dd></div></dl>
     ${can('utang') && u > 0 ? `<label for="payamt">Receive payment</label><div class="inline"><input id="payamt" type="number" min="1" max="${u}" value="${u}" inputmode="numeric"><select id="paym" aria-label="Payment method">${METHODS().map(m => `<option>${m}</option>`).join('')}</select><button class="btn" data-act="payutang" data-id="${id}">Receive</button></div>` : ''}
-    <h3>Recent orders</h3>${l.length ? `<table><tbody>${l.map(o => `<tr><td>${date(o.at)}</td><td>${itemText(o.items)}</td><td>${peso(o.total)}</td></tr>`).join('')}</tbody></table>` : empty('No orders yet.')}<div class="inline"><button class="btn" data-act="reorder" data-id="${id}">New order</button><button class="btn plain" data-act="editsuki" data-id="${id}">Edit</button>${lastOrder(id) ? `<button class="btn plain" data-act="remind" data-id="${id}">Send reminder</button>` : ''}</div>`);
+    <h3>Recent orders</h3>${l.length ? `<table><tbody>${l.map(o => `<tr><td>${date(o.at)}</td><td>${itemText(o.items)}</td><td>${peso(o.total)}</td></tr>`).join('')}</tbody></table>` : empty('No orders yet.')}<div class="inline"><button class="btn" data-act="reorder" data-id="${id}">New order</button><button class="btn plain" data-act="editsuki" data-id="${id}">Edit</button>${lastOrder(id) ? `<button class="btn plain" data-act="remind" data-id="${id}">Send reminder</button>` : ''}</div>${S.role === 'Owner' ? '' : askedLoan(id) ? '<p class="gap"><b>You asked the owner to change the borrowed containers. Waiting for approval.</b></p>' : `<button class="btn plain full" data-act="askloan" data-id="${id}">Change borrowed containers</button>`}`);
   },
   payutang(v, id) {
     const u = utang(id), n = Number($('#payamt').value), m = $('#paym').value;
@@ -627,9 +669,18 @@ const ACT = {
   remind(v, id) { const c = cust(id); modal(`<h2>Message for ${esc(c.name)}</h2><p>Copy, then paste in Messenger or text to ${esc(c.phone)}.</p><textarea id="msg" rows="6" aria-label="Message">${esc(message(c))}</textarea><button class="btn full" data-act="copymsg" data-id="${id}">Copy message</button><button class="btn plain full" data-act="told" data-id="${id}">Mark as messaged</button>`); },
   copymsg(v, id) { copy($('#msg').value, 'Message copied', $('#msg'), () => { S.told = { ...S.told, [id]: Date.now() }; note(`Messaged ${cust(id).name}`); S.mine = true; save(); render(); }); },
   told(v, id) { change(`Messaged ${cust(id).name}`, () => { S.told = { ...S.told, [id]: Date.now() }; }); },
-  returned(v, id) { const c = cust(id); change(`${plural(loaned(c), 'container')} returned by ${c.name}`, () => { c.loan = { slim: 0, round: 0 }; }); },
+  askloan(v, id) { if (askedLoan(id)) return fail('The owner has not answered your first request yet.'); loanSheet(id, cust(id).loan); },
+  returned(v, id) {
+    const c = cust(id); if (S.role !== 'Owner') return askedLoan(id) ? fail('The owner has not answered your first request yet.') : loanSheet(id, { slim: 0, round: 0 });
+    change(`${plural(loaned(c), 'container')} returned by ${c.name}`, () => { c.loan = { slim: 0, round: 0 }; });
+  },
   addsuki() { sukiSheet(); }, editsuki(v, id) { sukiSheet(cust(id)); },
-  delsuki(v, id) { if (active().some(o => o.cust === id)) return fail('Finish or cancel their open order first.'); change('Suki removed', () => { S.customers = S.customers.filter(c => c.id !== id); }); },
+  delsuki(v, id) {
+    const c = cust(id), u = utang(id); if (active().some(o => o.cust === id)) return fail('Finish or cancel their open order first.');
+    if (!owes(c)) return modal(`<h2>Remove ${esc(c.name)}?</h2><p class="gap">They leave your suki list. Their past orders stay in your reports.</p><button class="btn full" data-act="delsukiyes" data-id="${id}">Remove suki</button>`);
+    modal(`<h2>${esc(c.name)} can’t be removed yet</h2><p class="gap">They still have ${[u > 0 && `<b>${peso(u)} utang</b>`, loaned(c) && `<b>${itemText({ ...c.loan, gallon: 0 })}</b> borrowed`].filter(Boolean).join(' and ')}. Settle this first, so it does not disappear from your totals.</p>${u > 0 ? `<button class="btn full" data-act="suki" data-id="${id}">Receive payment</button>` : ''}${loaned(c) ? `<button class="btn ${u > 0 ? 'plain ' : ''}full" data-act="returned" data-id="${id}">All containers returned</button>` : ''}`);
+  },
+  delsukiyes(v, id) { const c = cust(id); if (owes(c) || active().some(o => o.cust === id)) return ACT.delsuki(v, id); change(`Suki removed: ${c.name}`, () => { S.customers = S.customers.filter(x => x !== c); S.gone = [...(S.gone || []), c]; S.reqs = S.reqs.filter(q => q.cust !== id || q.status !== 'Waiting'); }); },
   addtest() { modal(`<h2>Add record</h2><form id="testform"><label for="t-kind">Record</label><select id="t-kind">${Object.keys(TESTS).map(k => `<option>${k}</option>`).join('')}</select><label for="t-date">Date done</label><input id="t-date" type="date" max="${dayKey(Date.now())}" value="${dayKey(Date.now())}" required><label for="t-note">Result or note</label><input id="t-note" maxlength="60" placeholder="Passed, 8 ppm, new carbon filter" required><button class="btn full">Save record</button></form>`); },
   remit() { const n = riderCash(ui.rider); modal(`<h2>Receive cash from ${esc(ui.rider)}</h2><p>Expected: <b>${peso(n)}</b></p><label for="r-amt">Amount received</label><input id="r-amt" type="number" min="0" inputmode="numeric" value="${n}"><button class="btn full" data-act="saveremit">Save</button>`); },
   saveremit() { const raw = $('#r-amt').value, a = Number(raw), e = riderCash(ui.rider); if (raw === '' || !(a >= 0)) return fail('Enter the amount received.'); change(`${peso(a)} remitted by ${ui.rider}, ${a === e ? 'exact' : a < e ? 'short by ' + peso(e - a) : 'over by ' + peso(a - e)}`, () => { S.remits.push({ rider: ui.rider, at: Date.now(), expected: e, amount: a }); delete S.turnin[ui.rider]; }); },
@@ -697,28 +748,35 @@ document.addEventListener('submit', e => {
   }
   if (f === 'orderedit') {
     const o = S.orders.find(x => x.id === e.target.dataset.id), items = readCounts(o.items), r = $('#o-rider') && $('#o-rider').value;
-    if (!qty({ items }) && !items.gallon) return fail('Keep at least one container, or delete the order.');
+    if (!pieces(items)) return fail('Keep at least one container, or delete the order.');
     change(`#${o.no} edited`, () => { setItems(o, items); if (r) o.rider = r; S.reqs.forEach(q => { if (q.order === o.id && q.status === 'Waiting') Object.assign(q, { status: 'Approved', done: Date.now() }); }); });
   }
   if (f === 'askform') {
     const a = ui.ask, o = S.orders.find(x => x.id === a.id); if (!o) return fail('This order is no longer here.');
     const items = a.kind === 'Edit' ? readCounts(o.items) : null, note = val('a-note');
     if (!a.reason) return fail('Choose a reason.'); if (a.reason === 'Other' && !note) return fail('Write the reason in the note.');
-    if (items && !qty({ items }) && !items.gallon) return fail('To remove everything, choose Delete.');
-    if (items && a.reason !== 'Wrong customer' && ['slim', 'round', 'gallon'].every(k => items[k] === o.items[k]) && !note) return fail('Change the count, or write a note.');
+    if (items && !pieces(items)) return fail('To remove everything, choose Delete.');
+    if (items && a.reason !== 'Wrong customer' && sameItems(items, o.items) && !note) return fail('Change the count, or write a note.');
     change(`Request sent to the owner about #${o.no}`, () => S.reqs.unshift({ id: 'q' + Date.now(), order: o.id, no: o.no, kind: a.kind, reason: a.reason, note, items, at: Date.now(), status: 'Waiting' }));
+  }
+  if (f === 'loanform') {
+    const c = cust(e.target.dataset.id), loan = Object.fromEntries(['slim', 'round'].map(k => [k, $('#l-' + k) ? Math.min(999, num('l-' + k)) : c.loan[k]])), note = val('l-note'), reason = val('l-why');
+    if (askedLoan(c.id)) return fail('The owner has not answered your first request yet.');
+    if (loan.slim === c.loan.slim && loan.round === c.loan.round) return fail('Change the count first.');
+    if (!reason) return fail('Choose a reason.'); if (reason === 'Other' && !note) return fail('Write the reason in the note.');
+    change(`Request sent to the owner about ${c.name}’s containers`, () => S.reqs.unshift({ id: 'q' + Date.now(), cust: c.id, kind: 'Containers', reason, note, from: { ...c.loan }, loan, at: Date.now(), status: 'Waiting' }));
   }
   if (f === 'logedit') { const i = e.target.dataset.id, q = num('e-q'), am = num('e-a'), m = val('e-m'); change('Record changed', () => { const l = S.logs.find(x => x.id === i); Object.assign(l, { qty: q, amount: am, method: m }); setPay(l); }); }
   if (f === 'sukiform') {
     if (!val('n-name')) return fail('Enter a name.');
-    const old = cust(e.target.dataset.id), g = (p, k) => $('#' + p + k) ? num(p + k) : old ? old[p === 'u-' ? 'usual' : 'loan'][k] : 0, data = { name: val('n-name'), phone: val('n-phone') || 'No number', addr: val('n-addr') || 'No address', usual: { slim: g('u-', 'slim'), round: g('u-', 'round') }, loan: { slim: g('b-', 'slim'), round: g('b-', 'round') }, every: Math.max(1, num('n-every') || 5), debt: $('#n-debt') ? num('n-debt') : old ? old.debt || 0 : 0 };
+    const old = cust(e.target.dataset.id), g = (p, k) => $('#' + p + k) && (p === 'u-' || S.role === 'Owner') ? num(p + k) : old ? old[p === 'u-' ? 'usual' : 'loan'][k] : 0, data = { name: val('n-name'), phone: val('n-phone') || 'No number', addr: val('n-addr') || 'No address', usual: { slim: g('u-', 'slim'), round: g('u-', 'round') }, loan: { slim: g('b-', 'slim'), round: g('b-', 'round') }, every: Math.max(1, num('n-every') || 5), debt: $('#n-debt') ? num('n-debt') : old ? old.debt || 0 : 0 };
     change(`${old ? 'Suki saved' : 'Suki added'}: ${data.name}`, () => { if (old) Object.assign(old, data); else { const id = 'c' + Date.now(); S.customers.push({ id, since: Date.now(), ...data }); if (ui.page === 'new' && ui.draft) ui.draft.cust = id; } });
   }
   if (e.target.id === 'testform') change('Record saved', () => S.tests.push({ id: 't' + Date.now(), kind: val('t-kind'), at: Date.parse(val('t-date') + 'T09:00:00+08:00'), note: val('t-note') }));
   if (f === 'setform') {
     const s = S.settings, riders = [...new Set(val('s-riders').split(',').map(x => x.trim()).filter(Boolean))]; if (!riders.length) riders.push('Rider 1');
     change('Settings saved', () => {
-      Object.assign(s, { name: val('s-name') || s.name, heading: val('s-heading') || s.heading, email: val('s-email'), riders, tasks: [...new Set(val('s-tasks').split('\n').map(x => x.trim()).filter(Boolean))].slice(0, 10) }); for (const k of ['walkin', 'delivery', 'gallon', 'target', 'slim', 'round']) s[k] = num('s-' + k);
+      Object.assign(s, { name: val('s-name') || s.name, heading: val('s-heading') || s.heading, email: val('s-email'), riders, tasks: [...new Set(val('s-tasks').split('\n').map(x => x.trim()).filter(Boolean))].slice(0, 10) }); for (const k of ['walkin', 'delivery', 'gallon', 'fresh', 'target', 'slim', 'round']) s[k] = num('s-' + k);
       active().forEach(o => { if (o.rider && !riders.includes(o.rider)) o.rider = riders[0]; });
     });
   }
