@@ -29,6 +29,7 @@ const CONFIG = {
     // SMS add-on. The owner asks for it in Settings and picks which alerts are worth a text.
     sms: { on: false, phone: '', kinds: { summary: true, request: true, short: true, test: true } },
     background: 'auto',      // 'auto' changes the welcome page on each visit. Or one file from photos below.
+    methods: ['Cash', 'GCash', 'Bank transfer', 'Maya'],   // payment options. Cash always stays.
     look: 'Blue', c1: '#0a4fd6', c2: '#ffffff'
   },
 
@@ -53,6 +54,9 @@ const CONFIG = {
 
   // Days between each check
   checks: { 'Bacteriological test': 30, 'Physical-chemical test': 182, 'Filter change': 45, 'TDS reading': 1 },
+  newFor: 14,                // days a customer counts as new
+  regularFrom: 3,            // orders in the last 30 days that make a regular
+  utangTooLong: 7,           // days before we follow up unpaid utang
   keptTooLong: 21            // days without an order before we ask for containers back
 };
 /* Fonts: change the Google Fonts link in index.html and the names at the top of styles.css. */

@@ -8,12 +8,12 @@ function seed() {
   const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647;
   const now = Date.now(), t0 = dayStart(now);
 
-  // name, address, slim, round, every N days, day offset, borrowed slim, borrowed round, pays by, unpaid days, stopped N days ago
+  // name, address, slim, round, every N days, day offset, borrowed slim, borrowed round, pays by, unpaid days, stopped N days ago, first order N days ago
   const people = [
     ['Aling Nena Sari-sari', 'Blk 4 Lot 12, Mabini St.', 4, 2, 3, 0, 4, 2, 'Cash', 0, 0],
     ['Karinderya ni Mang Tonyo', '18 Rizal Ave.', 0, 5, 2, 0, 0, 6, 'Utang', 7, 0],
     ['Dela Peña Family', '27 Sampaguita St.', 2, 0, 5, 0, 2, 0, 'GCash', 0, 0],
-    ['Brightside Dental Clinic', '2F Santos Bldg., Rizal Ave.', 3, 0, 6, 1, 3, 0, 'GCash', 0, 0],
+    ['Brightside Dental Clinic', '2F Santos Bldg., Rizal Ave.', 3, 0, 6, 1, 3, 0, 'Bank transfer', 0, 0],
     ['Santos Apartment, Unit 3B', '9 Narra St.', 1, 1, 4, 0, 1, 1, 'Cash', 0, 0],
     ['Little Stars Daycare', '41 Mabini St.', 3, 1, 4, 2, 3, 1, 'Maya', 0, 0],
     ['Kuya Boy Vulcanizing', 'Corner Rizal and Narra', 1, 0, 7, 3, 1, 0, 'Utang', 15, 0],
@@ -22,7 +22,9 @@ function seed() {
     ['Bautista Family', '6 Sampaguita St.', 0, 2, 6, 0, 0, 2, 'Cash', 0, 0],
     ['Barangay Health Station', 'Barangay Hall, Mabini St.', 2, 2, 5, 4, 2, 2, 'Cash', 0, 0],
     ['Garcia Family', '15 Narra St.', 2, 0, 6, 0, 3, 0, 'Cash', 0, 24],
-    ['Unit 7, Acacia Townhomes', '7 Acacia Townhomes', 0, 2, 7, 0, 0, 2, 'Cash', 0, 28]
+    ['Unit 7, Acacia Townhomes', '7 Acacia Townhomes', 0, 2, 7, 0, 0, 2, 'Cash', 0, 28],
+    ['Tita Cora Eatery', '22 Rizal Ave.', 0, 3, 3, 1, 0, 3, 'GCash', 0, 0, 7],
+    ['Navarro Family', '5 Acacia St.', 1, 0, 4, 2, 1, 0, 'Cash', 0, 0, 6]
   ];
   const s = {
     v: 4, cfg: JSON.stringify(CONFIG.station), day: dayKey(now), role: null, who: null, seq: 1000,
@@ -45,7 +47,7 @@ function seed() {
   for (let d = 30; d >= 1; d--) {
     const base = t0 - d * DAY;
     people.forEach((p, i) => {
-      if ((d - p[5]) % p[4] !== 0 || (p[10] && d < p[10])) return;
+      if ((d - p[5]) % p[4] !== 0 || (p[10] && d < p[10]) || (p[11] && d > p[11])) return;
       const at = base + (8 + rnd() * 7) * 36e5;
       add({ cust: 'c' + i, type: 'delivery', items: { slim: p[2], round: p[3], gallon: 0 }, at, done: at + 4e6, status: 'Completed', rider: s.settings.riders[i % s.settings.riders.length], back: { slim: p[2], round: p[3] } },
         p[8] === 'Utang' ? (d <= p[9] ? 'Utang' : 'Cash') : p[8]);
@@ -93,10 +95,17 @@ function seed() {
     { id: 't5', kind: 'TDS reading', at: t0 - 2 * DAY, note: '9 ppm' }
   ];
   s.todo = { day: dayKey(now), [R1]: s.settings.tasks.slice(0, 2), [R2]: s.settings.tasks.slice() };
-  s.acts = s.orders.filter(o => o.done && dayKey(o.done) === dayKey(now)).map(o => {
+  // Who did each step of today's orders
+  const path = o => (o.type === 'delivery' ? ['New', 'Refilling', 'Ready', 'On delivery', 'Completed'] : ['New', 'Refilling', 'Ready', 'Completed']);
+  s.orders.filter(o => dayKey(o.at) === dayKey(now)).forEach(o => {
+    const st = path(o).slice(0, path(o).indexOf(o.status) + 1), end = o.done || now - 2 * 6e4;
+    o.log = st.map((x, i) => ({ s: x, at: Math.round(o.at + (end - o.at) * (st.length > 1 ? i / (st.length - 1) : 0)), who: o.rider && ['On delivery', 'Completed'].includes(x) ? o.rider : 'Staff' }));
+  });
+  const steps = s.orders.flatMap(o => (o.log || []).filter(l => l.s !== 'Completed').map(l => ({ at: l.at, who: l.who, msg: l.s === 'New' ? `#${o.no} created` : `#${o.no} is now ${l.s.toLowerCase()}` })));
+  s.acts = s.orders.filter(o => o.done && o.done > t0 - 6 * DAY).map(o => {
     const p = s.payments.find(x => x.order === o.id);
     return { at: o.done, who: o.rider || 'Staff', msg: `#${o.no} completed, ${p ? 'paid by ' + p.method : 'added to utang'}` };
-  }).sort((a, b) => b.at - a.at);
+  }).concat(steps).sort((a, b) => b.at - a.at);
   const twice = s.orders.find(o => !o.cust && o.items.slim === 3 && dayKey(o.at) === dayKey(now));
   s.reqs = [{ id: 'q1', order: twice.id, no: twice.no, kind: 'Delete', reason: 'Duplicate', note: 'Napindot ko po ulit.', items: null, at: twice.done, status: 'Waiting' }];
   if (!CONFIG.demo) s.reqs = [], s.acts = [], s.remits = [], s.todo = {}, s.customers = [], s.orders = [], s.payments = [], s.tests = [];

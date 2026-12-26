@@ -17,6 +17,8 @@ There is nothing to install or build. Open `index.html` in a browser to run it.
 | Fonts | the Google Fonts link in `index.html` and the first lines of `styles.css` |
 | Sample customers and orders | `data.js` |
 | Container drawings | the pictures in `img/` |
+| Payment options | `config.js`, `methods` |
+| Excel and PDF report files | `export.js` |
 | Icons | `art.js` |
 | Screens and wording | `app.js`, under `PAGES` |
 | Spacing and layout | `styles.css` |
