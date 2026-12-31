@@ -1,4 +1,4 @@
-/* Water Refilling OS demo. All data stays in this browser. */
+/* Water Refilling System demo. All data stays in this browser. */
 {
 const KEY = 'water-os-demo-3', PHOTO = 'water-os-photo', LOGO = 'water-os-logo', TURN = 'water-os-turn', STORE = 'water-os-store';
 const STEPS = { delivery: ['New', 'Refilling', 'Ready', 'On delivery', 'Completed'], walkin: ['New', 'Refilling', 'Ready', 'Completed'] };

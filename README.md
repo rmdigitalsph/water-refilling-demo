@@ -1,4 +1,4 @@
-# Water Refilling OS demo
+# Water Refilling System demo
 
 A clickable demo for water refilling stations. Sample data only: each visitor's changes stay in their own browser. Untouched sample data refreshes each day.
 There is nothing to install or build. Open `index.html` in a browser to run it.

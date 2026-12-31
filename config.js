@@ -4,9 +4,9 @@
    Owners can change most of this themselves inside Settings.
    ------------------------------------------------------------------ */
 const CONFIG = {
-  product: 'Water Refilling OS',
+  product: 'Water Refilling System ng RM Digitals',
   demo: true,               // false hides the demo note, demo passwords and promo, and starts with no sample data
-  madeBy: 'RM Digital',
+  madeBy: 'RM Digitals',
   website: 'https://rmdigitalsph.com',
   offer: { now: 1299, was: 1999 },      // promo shown at the bottom. Use null to hide it.
 
